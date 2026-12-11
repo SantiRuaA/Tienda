@@ -1,0 +1,236 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+  body {
+    @apply bg-slate-100 text-slate-900 antialiased select-none overflow-hidden;
+    font-family: "Segoe UI", system-ui, Roboto, Arial, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  input,
+  textarea {
+    @apply select-text;
+  }
+  button {
+    touch-action: manipulation;
+    cursor: pointer;
+  }
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+  }
+  ::-webkit-scrollbar {
+    width: 14px;
+    height: 14px;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-slate-400 rounded-full border-4 border-solid border-transparent bg-clip-padding;
+  }
+  /* Los componentes inyectados por Angular tras <router-outlet> deben participar en el flex layout
+     con min-height: 0 para que sus áreas internas con overflow-y-auto hagan scroll correctamente. */
+  router-outlet + * {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 min-h-12 font-semibold text-base transition select-none active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .btn-primary { @apply bg-blue-700 text-white hover:bg-blue-800; }
+  .btn-success { @apply bg-emerald-600 text-white hover:bg-emerald-700; }
+  .btn-danger { @apply bg-red-600 text-white hover:bg-red-700; }
+  .btn-warn { @apply bg-amber-400 text-slate-900 hover:bg-amber-300; }
+  .btn-light { @apply bg-white text-slate-800 border-2 border-slate-300 hover:bg-slate-50; }
+  .btn-dark { @apply bg-slate-800 text-white hover:bg-slate-700; }
+  .btn-sel { @apply bg-blue-700 text-white border-2 border-blue-700; }
+
+  .input {
+    @apply w-full min-h-12 rounded-xl border-2 border-slate-300 bg-white px-3 text-lg text-slate-900 focus:border-blue-600 focus:outline-none;
+  }
+  .label { @apply block text-sm font-semibold text-slate-600 mb-1; }
+  .card { @apply bg-white rounded-2xl shadow-sm border border-slate-200; }
+  .badge { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-sm font-bold whitespace-nowrap; }
+
+  .tabla { @apply w-full text-left border-collapse; }
+  .tabla th { @apply sticky top-0 bg-slate-200 text-slate-700 text-sm font-bold uppercase px-3 py-3 z-10; }
+  .tabla td { @apply px-3 py-2.5 border-b border-slate-200 align-middle; }
+  .tabla tbody tr:hover { @apply bg-blue-50; }
+
+  .switch { @apply relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition; }
+  .switch-dot { @apply inline-block h-6 w-6 rounded-full bg-white shadow transition; }
+}
+
+/* ======== Modo Oscuro (configurable para todos los perfiles) ======== */
+html.dark {
+  color-scheme: dark;
+}
+html.dark body {
+  background-color: #0b1220;
+  color: #f1f5f9;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background-color: #475569;
+}
+html.dark .no-print header {
+  background-color: #020617;
+  border-bottom: 1px solid #1e293b;
+}
+html.dark .card {
+  background-color: #111c30;
+  border-color: #243249;
+  color: #f1f5f9;
+}
+html.dark .input {
+  background-color: #0f172a;
+  border-color: #334155;
+  color: #f8fafc;
+}
+html.dark .input::placeholder {
+  color: #64748b;
+}
+html.dark .input:focus {
+  border-color: #60a5fa;
+}
+html.dark .label {
+  color: #cbd5e1;
+}
+html.dark .btn-light {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+html.dark .btn-light:hover {
+  background-color: #29384e;
+}
+html.dark .tabla th {
+  background-color: #0f172a;
+  color: #94a3b8;
+  border-bottom: 1px solid #334155;
+}
+html.dark .tabla td {
+  border-color: #1e293b;
+  color: #e2e8f0;
+}
+html.dark .tabla tbody tr:hover {
+  background-color: #1a2942;
+}
+
+/* Superficies, bordes y textos en páginas, modales y teclado numérico */
+html.dark .no-print .bg-slate-100 { background-color: #0b1220; }
+html.dark .no-print .bg-slate-50 { background-color: #0f192b; }
+html.dark .no-print .bg-white { background-color: #111c30; }
+html.dark .no-print .bg-slate-200 { background-color: #1e293b; color: #e2e8f0; }
+html.dark .no-print .hover\:bg-slate-50:hover { background-color: #1a2942; }
+html.dark .no-print .hover\:bg-slate-200:hover { background-color: #29384e; }
+html.dark .no-print .hover\:bg-slate-300:hover { background-color: #334155; }
+html.dark .no-print .hover\:bg-blue-50:hover { background-color: #172554; }
+
+html.dark .no-print .border-slate-100 { border-color: #1e293b; }
+html.dark .no-print .border-slate-200 { border-color: #243249; }
+html.dark .no-print .border-slate-300 { border-color: #334155; }
+html.dark .no-print .divide-slate-200 > :not(:last-child) { border-color: #1e293b; }
+
+html.dark .no-print .text-slate-900 { color: #f8fafc; }
+html.dark .no-print .text-slate-800 { color: #e2e8f0; }
+html.dark .no-print .text-slate-700 { color: #cbd5e1; }
+html.dark .no-print .text-slate-600 { color: #94a3b8; }
+html.dark .no-print .text-slate-500 { color: #94a3b8; }
+html.dark .no-print .text-blue-800,
+html.dark .no-print .text-blue-900 { color: #60a5fa; }
+html.dark .no-print .text-emerald-700,
+html.dark .no-print .text-emerald-800 { color: #34d399; }
+html.dark .no-print .text-red-600,
+html.dark .no-print .text-red-700 { color: #f87171; }
+html.dark .no-print .text-amber-800,
+html.dark .no-print .text-amber-900,
+html.dark .no-print .text-amber-950 { color: #fcd34d; }
+
+/* Tarjetas y badges con tinte de estado */
+html.dark .no-print .bg-amber-50 { background-color: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35); }
+html.dark .no-print .bg-amber-100 { background-color: rgba(245, 158, 11, 0.22); border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
+html.dark .no-print .bg-amber-200,
+html.dark .no-print .bg-amber-300 { background-color: rgba(245, 158, 11, 0.28); color: #fef08a; }
+html.dark .no-print .bg-blue-50 { background-color: rgba(59, 130, 246, 0.14); border-color: rgba(59, 130, 246, 0.35); }
+html.dark .no-print .bg-blue-100 { background-color: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+html.dark .no-print .bg-emerald-50 { background-color: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.35); }
+html.dark .no-print .bg-emerald-100 { background-color: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+html.dark .no-print .bg-red-50 { background-color: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); }
+html.dark .no-print .bg-red-100 { background-color: rgba(239, 68, 68, 0.22); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+html.dark .no-print .bg-indigo-100 { background-color: rgba(99, 102, 241, 0.24); color: #a5b4fc; }
+html.dark .no-print .bg-teal-100 { background-color: rgba(20, 184, 166, 0.22); color: #5eead4; }
+html.dark .no-print .bg-purple-100 { background-color: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
+
+/* Teclado táctil y display en modo oscuro */
+html.dark app-teclado .bg-slate-100 {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+html.dark app-teclado .bg-slate-100:hover {
+  background-color: #29384e;
+}
+html.dark .no-print .bg-slate-900 {
+  background-color: #020617;
+}
+html.dark .no-print .bg-slate-800 {
+  background-color: #0f172a;
+}
+html.dark .switch.bg-slate-300 {
+  background-color: #334155;
+}
+html.dark .switch-dot {
+  background-color: #f8fafc;
+}
+/* Preservar botones de color intenso con texto legible */
+html.dark .btn-warn {
+  background-color: #f59e0b;
+  color: #0f172a;
+}
+html.dark .btn-warn:hover {
+  background-color: #fbbf24;
+}
+html.dark .bg-amber-500.text-slate-950 {
+  color: #020617;
+}
+html.dark .bg-emerald-500.text-slate-950 {
+  color: #020617;
+}
+
+/* ======== Impresión de tickets (58mm / 80mm, compatible con --kiosk-printing) ======== */
+#zona-ticket {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .no-print {
+    display: none !important;
+  }
+  #zona-ticket {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}

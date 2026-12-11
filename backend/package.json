@@ -1,0 +1,21 @@
+{
+  "name": "pos-tienda-backend",
+  "version": "1.0.0",
+  "description": "Backend del POS e Inventario para tienda de barrio (Express + SQLite)",
+  "type": "module",
+  "main": "src/server.js",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "smoke": "node scripts/smoke-test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "cors": "^2.8.6",
+    "express": "^5.3.0"
+  }
+}
