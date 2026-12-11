@@ -88,6 +88,18 @@ export interface DetalleDevolucion {
   tipo_venta?: TipoVenta | null;
 }
 
+export interface DetalleCambio {
+  id: number;
+  devolucion_id: number;
+  producto_id: number | null;
+  nombre_producto_snapshot: string;
+  cantidad: number;
+  precio_unitario: number;
+  costo_unitario: number;
+  subtotal: number;
+  tipo_venta?: TipoVenta | null;
+}
+
 export interface Devolucion {
   id: number;
   venta_id: number;
@@ -96,10 +108,15 @@ export interface Devolucion {
   usuario_nombre?: string;
   fecha: string;
   total_devuelto: number;
+  total_cambio?: number;
+  diferencia?: number;
+  cliente_cambio_id?: number | null;
+  cliente_cambio_nombre?: string | null;
   metodo_reembolso: MetodoReembolso;
   reintegrar_stock: number;
   motivo: string | null;
   detalles?: DetalleDevolucion[];
+  items_cambio?: DetalleCambio[];
 }
 
 export interface Venta {
@@ -124,6 +141,7 @@ export interface Venta {
   detalles?: DetalleVenta[];
   devoluciones?: Devolucion[];
   total_devuelto?: number;
+  total_cambios?: number;
   total_neto?: number;
   num_devoluciones?: number;
   devuelta_completa?: boolean;
@@ -197,6 +215,7 @@ export interface TotalesTurno {
   total_egresos: number;
   total_devoluciones?: number;
   total_devoluciones_efectivo?: number;
+  total_excedentes_efectivo?: number;
   total_devoluciones_transferencia?: number;
   total_devoluciones_fiado?: number;
   total_efectivo_esperado: number;

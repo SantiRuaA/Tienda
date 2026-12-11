@@ -19,11 +19,14 @@ const stmts = {
     (venta_id, producto_id, nombre_producto_snapshot, cantidad, precio_unitario, costo_unitario, subtotal)
     VALUES (?, ?, ?, ?, ?, ?, ?)`),
   insDevolucion: db.prepare(`INSERT INTO devoluciones
-    (venta_id, turno_id, usuario_id, total_devuelto, metodo_reembolso, reintegrar_stock, motivo)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`),
+    (venta_id, turno_id, usuario_id, total_devuelto, total_cambio, cliente_cambio_id, metodo_reembolso, reintegrar_stock, motivo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   insDetalleDevolucion: db.prepare(`INSERT INTO detalle_devoluciones
     (devolucion_id, detalle_venta_id, producto_id, nombre_producto_snapshot, cantidad, precio_unitario, costo_unitario, subtotal)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+  insDetalleCambio: db.prepare(`INSERT INTO detalle_cambios
+    (devolucion_id, producto_id, nombre_producto_snapshot, cantidad, precio_unitario, costo_unitario, subtotal)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`),
   setStock: db.prepare("UPDATE productos SET stock_actual = ?, actualizado_en = datetime('now','localtime') WHERE id = ?"),
   insKardex: db.prepare(`INSERT INTO kardex_movimientos
     (producto_id, tipo, cantidad, stock_anterior, stock_nuevo, referencia_id, motivo, usuario_id)
@@ -141,8 +144,9 @@ export function obtenerVenta(id) {
     });
 
   const devoluciones = db
-    .prepare(`SELECT dv.*, u.nombre AS usuario_nombre
+    .prepare(`SELECT dv.*, u.nombre AS usuario_nombre, cc.nombre AS cliente_cambio_nombre
               FROM devoluciones dv JOIN usuarios u ON u.id = dv.usuario_id
+              LEFT JOIN clientes_fiado cc ON cc.id = dv.cliente_cambio_id
               WHERE dv.venta_id = ? ORDER BY dv.id DESC`)
     .all(id);
   const detDevs = db
@@ -152,14 +156,33 @@ export function obtenerVenta(id) {
               LEFT JOIN productos p ON p.id = dd.producto_id
               WHERE dv.venta_id = ? ORDER BY dd.id`)
     .all(id);
+  const detCambios = db
+    .prepare(`SELECT dc.*, p.tipo_venta
+              FROM detalle_cambios dc
+              JOIN devoluciones dv ON dv.id = dc.devolucion_id
+              LEFT JOIN productos p ON p.id = dc.producto_id
+              WHERE dv.venta_id = ? ORDER BY dc.id`)
+    .all(id);
   const porDev = new Map();
   for (const dd of detDevs) {
     if (!porDev.has(dd.devolucion_id)) porDev.set(dd.devolucion_id, []);
     porDev.get(dd.devolucion_id).push(dd);
   }
-  venta.devoluciones = devoluciones.map((dv) => ({ ...dv, detalles: porDev.get(dv.id) || [] }));
+  const cambiosPorDev = new Map();
+  for (const dc of detCambios) {
+    if (!cambiosPorDev.has(dc.devolucion_id)) cambiosPorDev.set(dc.devolucion_id, []);
+    cambiosPorDev.get(dc.devolucion_id).push(dc);
+  }
+  venta.devoluciones = devoluciones.map((dv) => ({
+    ...dv,
+    total_cambio: dv.total_cambio || 0,
+    diferencia: (dv.total_cambio || 0) - dv.total_devuelto,
+    detalles: porDev.get(dv.id) || [],
+    items_cambio: cambiosPorDev.get(dv.id) || [],
+  }));
   venta.total_devuelto = venta.devoluciones.reduce((s, dv) => s + dv.total_devuelto, 0);
-  venta.total_neto = Math.max(0, venta.total - venta.total_devuelto);
+  venta.total_cambios = venta.devoluciones.reduce((s, dv) => s + (dv.total_cambio || 0), 0);
+  venta.total_neto = Math.max(0, venta.total - venta.total_devuelto + venta.total_cambios);
   venta.devuelta_completa = venta.detalles.length > 0 && venta.detalles.every((d) => d.cantidad_disponible <= 0);
   return venta;
 }
@@ -239,7 +262,7 @@ export function anularVenta(id, body, usuario) {
 
 export function registrarDevolucion(ventaId, body, usuario) {
   const metodo = body.metodo_reembolso || 'efectivo';
-  if (!METODOS_REEMBOLSO.includes(metodo)) throw new HttpError(400, 'Método de reembolso inválido.');
+  if (!METODOS_REEMBOLSO.includes(metodo)) throw new HttpError(400, 'Método de pago/reembolso inválido.');
   const reintegrarStock = body.reintegrar_stock === undefined ? true : Boolean(body.reintegrar_stock);
   const motivo = texto(body.motivo, 'motivo de devolución', { max: 200 });
 
@@ -256,6 +279,11 @@ export function registrarDevolucion(ventaId, body, usuario) {
     solicitados.set(detId, redondear3((solicitados.get(detId) || 0) + cant));
   }
 
+  // Productos nuevos opcionales (cuando es cambio de producto)
+  const itemsCambioRaw = Array.isArray(body.items_cambio) ? body.items_cambio : [];
+  const lineasCambio = itemsCambioRaw.length > 0 ? construirLineas(itemsCambioRaw) : [];
+  const totalCambio = lineasCambio.reduce((s, l) => s + l.subtotal, 0);
+
   const ejecutar = db.transaction(() => {
     const venta = obtenerVenta(ventaId);
     if (venta.estado !== 'completada') {
@@ -264,11 +292,7 @@ export function registrarDevolucion(ventaId, body, usuario) {
     if (venta.devuelta_completa) {
       throw new HttpError(409, 'Todos los productos de esta venta ya fueron devueltos.');
     }
-    if (metodo === 'fiado' && !venta.cliente_fiado_id) {
-      throw new HttpError(400, 'Esta venta no está asociada a un cliente de fiado.');
-    }
 
-    const turno = metodo === 'efectivo' ? exigirTurnoAbierto() : turnoAbierto();
     const detallesPorId = new Map(venta.detalles.map((d) => [d.id, d]));
 
     const lineas = [];
@@ -307,15 +331,41 @@ export function registrarDevolucion(ventaId, body, usuario) {
       totalDevuelto = Math.min(restanteTotalVenta, sumaLineas);
     }
 
+    // diferencia > 0: cliente paga excedente; diferencia < 0: tienda devuelve dinero; diferencia === 0: cambio mano a mano
+    const diferencia = totalCambio - totalDevuelto;
+    let clienteCambioId = null;
+
+    if (diferencia !== 0 && metodo === 'fiado') {
+      if (diferencia < 0) {
+        if (!venta.cliente_fiado_id) {
+          throw new HttpError(400, 'Esta venta no está asociada a un cliente de fiado.');
+        }
+        clienteCambioId = venta.cliente_fiado_id;
+      } else {
+        clienteCambioId = body.cliente_fiado_id ? Number(body.cliente_fiado_id) : venta.cliente_fiado_id;
+        if (!clienteCambioId) {
+          throw new HttpError(400, 'Seleccione el cliente al que se le fía el excedente del cambio.');
+        }
+        const c = stmts.cliente.get(clienteCambioId);
+        if (!c || !c.activo) throw new HttpError(400, 'Cliente de fiado no válido.');
+      }
+    }
+
+    const turno = diferencia !== 0 && metodo === 'efectivo' ? exigirTurnoAbierto() : turnoAbierto();
+
     const devolucionId = stmts.insDevolucion.run(
       ventaId,
       turno ? turno.id : null,
       usuario.id,
       totalDevuelto,
+      totalCambio,
+      clienteCambioId,
       metodo,
       reintegrarStock ? 1 : 0,
       motivo || null
     ).lastInsertRowid;
+
+    const etiqueta = lineasCambio.length > 0 ? 'Cambio' : 'Devolución';
 
     for (const l of lineas) {
       stmts.insDetalleDevolucion.run(
@@ -331,14 +381,33 @@ export function registrarDevolucion(ventaId, body, usuario) {
       if (reintegrarStock && l.d.producto_id) {
         moverStock(l.d.producto_id, 'devolucion_anulacion', l.cantidad, {
           referenciaId: ventaId,
-          motivo: `Devolución ${venta.numero_ticket}${motivo ? ': ' + motivo : ''}`,
+          motivo: `${etiqueta} ${venta.numero_ticket}${motivo ? ': ' + motivo : ''}`,
           usuarioId: usuario.id,
         });
       }
     }
 
-    if (metodo === 'fiado' && venta.cliente_fiado_id && totalDevuelto > 0) {
-      stmts.sumarSaldo.run(-totalDevuelto, venta.cliente_fiado_id);
+    for (const lc of lineasCambio) {
+      stmts.insDetalleCambio.run(
+        devolucionId,
+        lc.producto_id,
+        lc.nombre,
+        lc.cantidad,
+        lc.precio_unitario,
+        lc.costo_unitario,
+        lc.subtotal
+      );
+      if (lc.producto_id) {
+        moverStock(lc.producto_id, 'salida_venta', lc.cantidad, {
+          referenciaId: ventaId,
+          motivo: `Cambio ${venta.numero_ticket}${motivo ? ': ' + motivo : ''}`,
+          usuarioId: usuario.id,
+        });
+      }
+    }
+
+    if (diferencia !== 0 && metodo === 'fiado' && clienteCambioId) {
+      stmts.sumarSaldo.run(diferencia, clienteCambioId);
     }
 
     return devolucionId;

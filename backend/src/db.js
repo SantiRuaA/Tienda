@@ -173,6 +173,18 @@ CREATE TABLE IF NOT EXISTS detalle_devoluciones (
 CREATE INDEX IF NOT EXISTS idx_det_dev_devolucion ON detalle_devoluciones(devolucion_id);
 CREATE INDEX IF NOT EXISTS idx_det_dev_detalle_venta ON detalle_devoluciones(detalle_venta_id);
 
+CREATE TABLE IF NOT EXISTS detalle_cambios (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  devolucion_id INTEGER NOT NULL REFERENCES devoluciones(id) ON DELETE CASCADE,
+  producto_id INTEGER REFERENCES productos(id),
+  nombre_producto_snapshot TEXT NOT NULL,
+  cantidad REAL NOT NULL CHECK (cantidad > 0),
+  precio_unitario INTEGER NOT NULL,
+  costo_unitario INTEGER NOT NULL DEFAULT 0,
+  subtotal INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_det_cambio_devolucion ON detalle_cambios(devolucion_id);
+
 CREATE TABLE IF NOT EXISTS kardex_movimientos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   producto_id INTEGER NOT NULL REFERENCES productos(id),
@@ -210,6 +222,14 @@ CREATE TABLE IF NOT EXISTS sistema (
 
 export function initDatabase() {
   db.exec(SCHEMA);
+  // Migraciones seguras y no destructivas para bases de datos existentes
+  const colsDev = db.prepare('PRAGMA table_info(devoluciones)').all().map((c) => c.name);
+  if (!colsDev.includes('total_cambio')) {
+    db.exec('ALTER TABLE devoluciones ADD COLUMN total_cambio INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!colsDev.includes('cliente_cambio_id')) {
+    db.exec('ALTER TABLE devoluciones ADD COLUMN cliente_cambio_id INTEGER REFERENCES clientes_fiado(id)');
+  }
   db.prepare(`INSERT OR IGNORE INTO configuracion_negocio (id) VALUES (1)`).run();
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM usuarios').get();
   if (n === 0) seed();

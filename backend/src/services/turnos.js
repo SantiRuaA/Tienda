@@ -54,12 +54,21 @@ export function resumenTurno(turnoId) {
   const totalEgresos = egresos.reduce((s, e) => s + e.monto, 0);
 
   const devolucionesPorMetodo = { efectivo: 0, nequi: 0, daviplata: 0, transferencia: 0, fiado: 0 };
+  const excedentesPorMetodo = { efectivo: 0, nequi: 0, daviplata: 0, transferencia: 0, fiado: 0 };
+  const ajusteDevPorMetodo = { efectivo: 0, nequi: 0, daviplata: 0, transferencia: 0, fiado: 0 };
   for (const r of db
-    .prepare(`SELECT dv.metodo_reembolso AS metodo, SUM(dv.total_devuelto) AS total
+    .prepare(`SELECT dv.metodo_reembolso AS metodo,
+                SUM(CASE WHEN dv.total_devuelto > dv.total_cambio THEN dv.total_devuelto - dv.total_cambio ELSE 0 END) AS devuelto_neto,
+                SUM(CASE WHEN dv.total_cambio > dv.total_devuelto THEN dv.total_cambio - dv.total_devuelto ELSE 0 END) AS excedente,
+                SUM(dv.total_cambio - dv.total_devuelto) AS ajuste
               FROM devoluciones dv JOIN ventas v ON v.id = dv.venta_id
               WHERE dv.turno_id = ? AND v.estado = 'completada' GROUP BY dv.metodo_reembolso`)
     .all(turnoId)) {
-    if (r.metodo in devolucionesPorMetodo) devolucionesPorMetodo[r.metodo] = r.total || 0;
+    if (r.metodo in devolucionesPorMetodo) {
+      devolucionesPorMetodo[r.metodo] = r.devuelto_neto || 0;
+      excedentesPorMetodo[r.metodo] = r.excedente || 0;
+      ajusteDevPorMetodo[r.metodo] = r.ajuste || 0;
+    }
   }
   const numDevoluciones = db
     .prepare(`SELECT COUNT(*) AS n FROM devoluciones dv JOIN ventas v ON v.id = dv.venta_id
@@ -67,16 +76,18 @@ export function resumenTurno(turnoId) {
     .get(turnoId).n;
   const totalDevoluciones = Object.values(devolucionesPorMetodo).reduce((s, x) => s + x, 0);
   const devolucionesEfectivo = devolucionesPorMetodo.efectivo;
+  const excedentesEfectivo = excedentesPorMetodo.efectivo;
   const devolucionesTransferencia = METODOS_TRANSFERENCIA.reduce((s, m) => s + devolucionesPorMetodo[m], 0);
-  const devolucionesReales = totalDevoluciones - devolucionesPorMetodo.fiado;
+  const ajusteEfectivo = ajusteDevPorMetodo.efectivo;
+  const ajusteTransferencia = METODOS_TRANSFERENCIA.reduce((s, m) => s + ajusteDevPorMetodo[m], 0);
 
   const totalTransferencias = METODOS_TRANSFERENCIA.reduce((s, m) => s + ventasPorMetodo[m], 0) + ventasPorMetodo.tarjeta;
   const abonosEfectivo = abonosPorMetodo.efectivo;
   const abonosTransferencia = METODOS_TRANSFERENCIA.reduce((s, m) => s + abonosPorMetodo[m], 0);
-  const ventasEfectivoNeto = ventasPorMetodo.efectivo - devolucionesEfectivo;
-  const transferenciasNeto = totalTransferencias - devolucionesTransferencia;
-  const fiadoNeto = ventasPorMetodo.fiado - devolucionesPorMetodo.fiado;
-  const efectivoEsperado = turno.monto_base + ventasPorMetodo.efectivo + abonosEfectivo - totalEgresos - devolucionesEfectivo;
+  const ventasEfectivoNeto = ventasPorMetodo.efectivo + ajusteEfectivo;
+  const transferenciasNeto = totalTransferencias + ajusteTransferencia;
+  const fiadoNeto = ventasPorMetodo.fiado + ajusteDevPorMetodo.fiado;
+  const efectivoEsperado = turno.monto_base + ventasPorMetodo.efectivo + abonosEfectivo - totalEgresos + ajusteEfectivo;
 
   return {
     turno,
@@ -102,6 +113,7 @@ export function resumenTurno(turnoId) {
       total_egresos: totalEgresos,
       total_devoluciones: totalDevoluciones,
       total_devoluciones_efectivo: devolucionesEfectivo,
+      total_excedentes_efectivo: excedentesEfectivo,
       total_devoluciones_transferencia: devolucionesTransferencia,
       total_devoluciones_fiado: devolucionesPorMetodo.fiado,
       total_efectivo_esperado: efectivoEsperado,

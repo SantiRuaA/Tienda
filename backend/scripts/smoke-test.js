@@ -241,10 +241,54 @@ try {
     'Detalle de fiado incluye productos uno por uno con cantidades y devoluciones'
   );
 
+  // --- Cambio por otro producto (con excedente y sin diferencia) ---
+  const leche = productos.find((p) => p.nombre.startsWith('Leche'));
+  const pan = productos.find((p) => p.nombre.startsWith('Pan'));
+  const cocaAntesCambio = (await api('GET', `/productos/${coca.id}`, null, T)).data.stock_actual;
+  const lecheAntesCambio = (await api('GET', `/productos/${leche.id}`, null, T)).data.stock_actual;
+  // En v1 queda 1 Coca-Cola ($3.000); el cliente la cambia por 1 Leche ($4.600) y paga $1.600 extra en efectivo
+  const cambioMas = (await api('POST', `/ventas/${v1.id}/devoluciones`, {
+    items: [{ detalle_venta_id: cocaDetV1.id, cantidad: 1 }],
+    items_cambio: [{ producto_id: leche.id, cantidad: 1 }],
+    metodo_reembolso: 'efectivo',
+    reintegrar_stock: true,
+    motivo: 'Cambio de gaseosa por leche',
+  }, T)).data;
+  const cocaDespCambio = (await api('GET', `/productos/${coca.id}`, null, T)).data.stock_actual;
+  const lecheDespCambio = (await api('GET', `/productos/${leche.id}`, null, T)).data.stock_actual;
+  check(
+    cambioMas.devolucion.total_devuelto === 3000 &&
+      cambioMas.devolucion.total_cambio === 4600 &&
+      cambioMas.devolucion.diferencia === 1600 &&
+      cambioMas.devolucion.items_cambio.length === 1,
+    'Cambio por producto más caro cobra excedente (+$1.600)'
+  );
+  check(
+    cocaDespCambio === cocaAntesCambio + 1 && lecheDespCambio === lecheAntesCambio - 1,
+    'Stock actualizado en cambio (+1 devuelto, -1 nuevo)'
+  );
+
+  // Cambio mano a mano ($0 diferencia): en mixta devuelve 1 Coca ($3.000) y lleva 3 panes ($3.000)
+  const cocaMixtaDet = mixta.detalles.find((d) => d.producto_id === coca.id);
+  const panAntesCambio = (await api('GET', `/productos/${pan.id}`, null, T)).data.stock_actual;
+  const cambioIgual = (await api('POST', `/ventas/${mixta.id}/devoluciones`, {
+    items: [{ detalle_venta_id: cocaMixtaDet.id, cantidad: 1 }],
+    items_cambio: [{ producto_id: pan.id, cantidad: 3 }],
+    metodo_reembolso: 'efectivo',
+    reintegrar_stock: true,
+    motivo: 'Cambio igual valor',
+  }, T)).data;
+  const panDespCambio = (await api('GET', `/productos/${pan.id}`, null, T)).data.stock_actual;
+  check(
+    cambioIgual.devolucion.diferencia === 0 && panDespCambio === panAntesCambio - 3,
+    'Cambio del mismo valor ($0 diferencia) solo mueve stock sin alterar caja'
+  );
+
   const resumen = (await api('GET', '/turnos/actual', null, T)).data;
-  const esperado = 120000 + v1.total + 2000 + 5000 - 30000 - 4600;
-  const vendidoSoloEfectivo = v1.total + 2000 - 4600;
-  check(resumen.totales.total_efectivo_esperado === esperado, `Efectivo esperado del turno ${esperado} (descuenta devolución en efectivo)`);
+  const esperado = 120000 + v1.total + 2000 + 5000 - 30000 - 4600 + 1600;
+  const vendidoSoloEfectivo = v1.total + 2000 - 4600 + 1600;
+  check(resumen.totales.total_efectivo_esperado === esperado, `Efectivo esperado del turno ${esperado} (descuenta devolución y suma excedente de cambio)`);
+  check(resumen.totales.total_excedentes_efectivo === 1600, 'Excedente en efectivo por cambio registrado ($1.600)');
   check(resumen.total_vendido === vendidoSoloEfectivo, `Total vendido en turno es solo efectivo (${vendidoSoloEfectivo}, sin transferencias ni fiado)`);
   check(resumen.totales.total_devoluciones === 4600 + 1400 + 3000 && resumen.totales.total_devoluciones_efectivo === 4600, 'Totales de devoluciones en turno');
   check(resumen.abonos_por_metodo.nequi === 10000 && resumen.totales.total_abonos_efectivo === 5000, 'Abonos separados: efectivo ($5.000) vs transferencia ($10.000)');
@@ -259,9 +303,10 @@ try {
       rep.total_abonos === 5000 &&
       rep.total_abonos_transferencia === 10000 &&
       rep.total_recaudado === vendidoSoloEfectivo + 5000 &&
-      rep.devoluciones.n === 3 &&
-      rep.devoluciones.total === 9000,
-    'Reporte del día muestra solo efectivo en totales principales (sin transferencias ni fiado)'
+      rep.devoluciones.n === 5 &&
+      rep.devoluciones.total === 9000 &&
+      rep.devoluciones.excedentes === 1600,
+    'Reporte del día muestra solo efectivo incluyendo excedente de cambio (sin transferencias ni fiado)'
   );
   check(rep.ganancia_bruta > 0, `Ganancia bruta estimada ${rep.ganancia_bruta}`);
   check(

@@ -113,9 +113,10 @@ export function ticketVenta(venta, config, { abrirCajon = false } = {}) {
   p.par('Subtotal', pesos(venta.subtotal));
   if (venta.descuento > 0) p.par('Descuento', `-${pesos(venta.descuento)}`);
   p.bold(true).size(true).par('TOTAL', pesos(venta.total), Math.floor(p.cols / 2)).size(false).bold(false);
-  if (venta.total_devuelto > 0) {
-    p.par('Devoluciones', `-${pesos(venta.total_devuelto)}`);
-    p.bold(true).par('TOTAL NETO', pesos(venta.total_neto ?? Math.max(0, venta.total - venta.total_devuelto))).bold(false);
+  if (venta.total_devuelto > 0 || venta.total_cambios > 0) {
+    if (venta.total_devuelto > 0) p.par('Devoluciones', `-${pesos(venta.total_devuelto)}`);
+    if (venta.total_cambios > 0) p.par('Cambios (nuevos)', `+${pesos(venta.total_cambios)}`);
+    p.bold(true).par('TOTAL NETO', pesos(venta.total_neto ?? Math.max(0, venta.total - (venta.total_devuelto || 0) + (venta.total_cambios || 0)))).bold(false);
   }
   p.sep();
   for (const pg of venta.pagos || []) p.par(NOMBRES_METODO[pg.metodo] || pg.metodo, pesos(pg.monto));

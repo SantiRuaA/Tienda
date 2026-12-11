@@ -115,6 +115,12 @@ const MOTIVOS_BASE = [
                   <span>💸 Egresos de caja</span>
                   <span>−{{ r.totales.total_egresos | cop }}</span>
                 </div>
+                @if ((r.totales.total_excedentes_efectivo || 0) > 0) {
+                  <div class="py-2 flex justify-between text-emerald-700 font-semibold">
+                    <span>🔄 Excedentes por cambios (efectivo)</span>
+                    <span>+{{ r.totales.total_excedentes_efectivo | cop }}</span>
+                  </div>
+                }
                 @if ((r.totales.total_devoluciones_efectivo || 0) > 0) {
                   <div class="py-2 flex justify-between text-red-600 font-semibold">
                     <span>↩️ Devoluciones en efectivo</span>

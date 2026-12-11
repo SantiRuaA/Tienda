@@ -27,6 +27,7 @@ function filtrarVentas(query) {
   return db.prepare(`SELECT v.*, u.nombre AS usuario_nombre, c.nombre AS cliente_nombre,
       (SELECT COUNT(*) FROM detalle_ventas d WHERE d.venta_id = v.id) AS num_items,
       COALESCE((SELECT SUM(dv.total_devuelto) FROM devoluciones dv WHERE dv.venta_id = v.id), 0) AS total_devuelto,
+      COALESCE((SELECT SUM(dv.total_cambio) FROM devoluciones dv WHERE dv.venta_id = v.id), 0) AS total_cambios,
       (SELECT COUNT(*) FROM devoluciones dv WHERE dv.venta_id = v.id) AS num_devoluciones,
       CASE WHEN EXISTS (
         SELECT 1 FROM detalle_ventas d
@@ -36,7 +37,7 @@ function filtrarVentas(query) {
     FROM ventas v JOIN usuarios u ON u.id = v.usuario_id LEFT JOIN clientes_fiado c ON c.id = v.cliente_fiado_id
     WHERE ${where.join(' AND ')} ORDER BY v.id DESC LIMIT 1000`).all(params).map((v) => ({
     ...v,
-    total_neto: Math.max(0, v.total - (v.total_devuelto || 0)),
+    total_neto: Math.max(0, v.total - (v.total_devuelto || 0) + (v.total_cambios || 0)),
     devuelta_completa: Boolean(v.devuelta_completa),
   }));
 }
@@ -223,22 +224,30 @@ reportesRouter.get('/resumen', (req, res) => {
       COALESCE(SUM(CASE WHEN metodo_pago <> 'fiado' THEN descuento ELSE 0 END), 0) AS descuentos
     FROM ventas WHERE estado = 'completada' AND fecha BETWEEN ? AND ?`).get(inicio, fin);
   const anuladas = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM ventas WHERE estado = 'anulada' AND fecha BETWEEN ? AND ?`).get(inicio, fin);
-  const dev = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(dv.total_devuelto),0) AS total
+  const dev = db.prepare(`SELECT COUNT(*) AS n,
+      COALESCE(SUM(CASE WHEN dv.total_devuelto > dv.total_cambio THEN dv.total_devuelto - dv.total_cambio ELSE 0 END), 0) AS total,
+      COALESCE(SUM(CASE WHEN dv.total_cambio > dv.total_devuelto THEN dv.total_cambio - dv.total_devuelto ELSE 0 END), 0) AS excedentes
     FROM devoluciones dv JOIN ventas v ON v.id = dv.venta_id
     WHERE v.estado = 'completada' AND dv.fecha BETWEEN ? AND ?`).get(inicio, fin);
   const devPorMetodo = { efectivo: 0, nequi: 0, daviplata: 0, transferencia: 0, fiado: 0 };
-  for (const r of db.prepare(`SELECT dv.metodo_reembolso AS metodo, SUM(dv.total_devuelto) AS total
+  const ajusteDevPorMetodo = { efectivo: 0, nequi: 0, daviplata: 0, transferencia: 0, fiado: 0 };
+  for (const r of db.prepare(`SELECT dv.metodo_reembolso AS metodo,
+      SUM(CASE WHEN dv.total_devuelto > dv.total_cambio THEN dv.total_devuelto - dv.total_cambio ELSE 0 END) AS devuelto_neto,
+      SUM(dv.total_cambio - dv.total_devuelto) AS ajuste
     FROM devoluciones dv JOIN ventas v ON v.id = dv.venta_id
     WHERE v.estado = 'completada' AND dv.fecha BETWEEN ? AND ? GROUP BY dv.metodo_reembolso`).all(inicio, fin)) {
-    if (r.metodo in devPorMetodo) devPorMetodo[r.metodo] = r.total || 0;
+    if (r.metodo in devPorMetodo) {
+      devPorMetodo[r.metodo] = r.devuelto_neto || 0;
+      ajusteDevPorMetodo[r.metodo] = r.ajuste || 0;
+    }
   }
   const porMetodo = { efectivo: 0, nequi: 0, daviplata: 0, transferencia: 0, tarjeta: 0, fiado: 0 };
   for (const r of db.prepare(`SELECT json_extract(j.value,'$.metodo') AS metodo, SUM(json_extract(j.value,'$.monto')) AS total
     FROM ventas v, json_each(v.detalle_pagos_json) j WHERE v.estado = 'completada' AND v.fecha BETWEEN ? AND ? GROUP BY metodo`).all(inicio, fin)) {
     if (r.metodo in porMetodo) porMetodo[r.metodo] = r.total || 0;
   }
-  for (const m of Object.keys(devPorMetodo)) {
-    if (m in porMetodo) porMetodo[m] -= devPorMetodo[m];
+  for (const m of Object.keys(ajusteDevPorMetodo)) {
+    if (m in porMetodo) porMetodo[m] += ajusteDevPorMetodo[m];
   }
   const abonosPorMetodo = { efectivo: 0, nequi: 0, daviplata: 0, transferencia: 0 };
   for (const r of db.prepare(`SELECT metodo_pago, SUM(monto) AS total FROM abonos_fiado WHERE fecha BETWEEN ? AND ? GROUP BY metodo_pago`).all(inicio, fin)) {
@@ -257,6 +266,9 @@ reportesRouter.get('/resumen', (req, res) => {
   const devCosto = db.prepare(`SELECT COALESCE(SUM(CASE WHEN dv.reintegrar_stock = 1 THEN ROUND(dd.costo_unitario * dd.cantidad) ELSE 0 END), 0) AS costo
     FROM detalle_devoluciones dd JOIN devoluciones dv ON dv.id = dd.devolucion_id JOIN ventas v ON v.id = dv.venta_id
     WHERE v.estado = 'completada' AND v.metodo_pago <> 'fiado' AND dv.fecha BETWEEN ? AND ?`).get(inicio, fin).costo;
+  const cambioGanancia = db.prepare(`SELECT COALESCE(SUM(dc.subtotal - ROUND(dc.costo_unitario * dc.cantidad)), 0) AS ganancia
+    FROM detalle_cambios dc JOIN devoluciones dv ON dv.id = dc.devolucion_id JOIN ventas v ON v.id = dv.venta_id
+    WHERE v.estado = 'completada' AND dv.metodo_reembolso <> 'fiado' AND dv.fecha BETWEEN ? AND ?`).get(inicio, fin).ganancia;
   const egresos = db.prepare(`SELECT COALESCE(SUM(monto),0) AS total FROM egresos_caja WHERE fecha BETWEEN ? AND ?`).get(inicio, fin).total;
   const top = db.prepare(`WITH movs AS (
       SELECT COALESCE(d.producto_id, 0) AS producto_id,
@@ -275,6 +287,15 @@ reportesRouter.get('/resumen', (req, res) => {
       FROM detalle_devoluciones dd JOIN devoluciones dv ON dv.id = dd.devolucion_id
       JOIN ventas v ON v.id = dv.venta_id LEFT JOIN productos p ON p.id = dd.producto_id
       WHERE v.estado = 'completada' AND v.metodo_pago <> 'fiado' AND dv.fecha BETWEEN @inicio AND @fin
+      UNION ALL
+      SELECT COALESCE(dc.producto_id, 0) AS producto_id,
+             COALESCE(dc.producto_id, 'v:' || dc.nombre_producto_snapshot) AS grp,
+             dc.nombre_producto_snapshot AS nombre, p.tipo_venta,
+             dc.cantidad AS cantidad, dc.subtotal AS total,
+             dc.subtotal - ROUND(dc.costo_unitario * dc.cantidad) AS ganancia
+      FROM detalle_cambios dc JOIN devoluciones dv ON dv.id = dc.devolucion_id
+      JOIN ventas v ON v.id = dv.venta_id LEFT JOIN productos p ON p.id = dc.producto_id
+      WHERE v.estado = 'completada' AND dv.metodo_reembolso <> 'fiado' AND dv.fecha BETWEEN @inicio AND @fin
     )
     SELECT producto_id, nombre, tipo_venta, SUM(cantidad) AS cantidad, SUM(total) AS total, SUM(ganancia) AS ganancia
     FROM movs GROUP BY grp HAVING SUM(cantidad) > 0 ORDER BY total DESC LIMIT 10`).all({ inicio, fin });
@@ -315,10 +336,10 @@ reportesRouter.get('/resumen', (req, res) => {
     total_abonos_transferencia: abonosTransferencia,
     total_recaudado: efectivoRecibido,
     efectivo_neto: efectivoRecibido - egresos,
-    ganancia_bruta: (costo.venta_items - costo.costo - v.descuentos) - (devSinFiado - devCosto),
+    ganancia_bruta: (costo.venta_items - costo.costo - v.descuentos) - (devSinFiado - devCosto) + cambioGanancia,
     total_egresos: egresos,
     ventas_anuladas: anuladas,
-    devoluciones: { n: dev.n, total: dev.total, por_metodo: devPorMetodo },
+    devoluciones: { n: dev.n, total: dev.total, excedentes: dev.excedentes, por_metodo: devPorMetodo },
     por_metodo: porMetodo,
     abonos_por_metodo: abonosPorMetodo,
     top_productos: top,

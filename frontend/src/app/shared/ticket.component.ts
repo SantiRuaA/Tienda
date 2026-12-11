@@ -75,12 +75,19 @@ import { DetalleVenta } from '../core/models';
             <div style="display:flex; justify-content:space-between; font-size: 15px; font-weight: 900; margin-top: 2px;">
               <span>TOTAL</span><span>{{ t.venta.total | cop }}</span>
             </div>
-            @if ((t.venta.total_devuelto || 0) > 0) {
-              <div style="display:flex; justify-content:space-between; margin-top: 2px;">
-                <span>Devoluciones</span><span>-{{ t.venta.total_devuelto | cop }}</span>
-              </div>
+            @if ((t.venta.total_devuelto || 0) > 0 || (t.venta.total_cambios || 0) > 0) {
+              @if ((t.venta.total_devuelto || 0) > 0) {
+                <div style="display:flex; justify-content:space-between; margin-top: 2px;">
+                  <span>Devoluciones</span><span>-{{ t.venta.total_devuelto | cop }}</span>
+                </div>
+              }
+              @if ((t.venta.total_cambios || 0) > 0) {
+                <div style="display:flex; justify-content:space-between;">
+                  <span>Cambios (nuevos)</span><span>+{{ t.venta.total_cambios | cop }}</span>
+                </div>
+              }
               <div style="display:flex; justify-content:space-between; font-weight: 900;">
-                <span>TOTAL NETO</span><span>{{ (t.venta.total_neto ?? (t.venta.total - (t.venta.total_devuelto || 0))) | cop }}</span>
+                <span>TOTAL NETO</span><span>{{ (t.venta.total_neto ?? (t.venta.total - (t.venta.total_devuelto || 0) + (t.venta.total_cambios || 0))) | cop }}</span>
               </div>
             }
 
@@ -121,6 +128,9 @@ import { DetalleVenta } from '../core/models';
             <div style="display:flex; justify-content:space-between;"><span>Ventas efectivo</span><span>+{{ t.resumen.totales.ventas_efectivo | cop }}</span></div>
             <div style="display:flex; justify-content:space-between;"><span>Abonos efectivo</span><span>+{{ t.resumen.totales.total_abonos_efectivo | cop }}</span></div>
             <div style="display:flex; justify-content:space-between;"><span>Egresos</span><span>-{{ t.resumen.totales.total_egresos | cop }}</span></div>
+            @if ((t.resumen.totales.total_excedentes_efectivo || 0) > 0) {
+              <div style="display:flex; justify-content:space-between;"><span>Excedentes cambios</span><span>+{{ t.resumen.totales.total_excedentes_efectivo | cop }}</span></div>
+            }
             @if ((t.resumen.totales.total_devoluciones_efectivo || 0) > 0) {
               <div style="display:flex; justify-content:space-between;"><span>Devoluciones efec.</span><span>-{{ t.resumen.totales.total_devoluciones_efectivo | cop }}</span></div>
             }
