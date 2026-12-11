@@ -28,53 +28,78 @@ import { CopPipe, FechaPipe, hoyISO, ICONO_METODO, NOMBRE_METODO, NumPipe } from
       </div>
 
       @if (rep(); as r) {
-        <!-- KPIs principales -->
+        <!-- KPIs principales (solo efectivo en mano) -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div class="card p-4 bg-blue-800 text-white">
-            <div class="text-xs font-bold uppercase text-blue-200">Total vendido ({{ r.num_ventas }} ventas)</div>
+            <div class="text-xs font-bold uppercase text-blue-200">Vendido en efectivo ({{ r.num_ventas }})</div>
             <div class="text-3xl font-black mt-1">{{ r.total_vendido | cop }}</div>
-            <div class="text-xs text-blue-200 mt-1">Ticket promedio: {{ r.ticket_promedio | cop }}</div>
+            <div class="text-xs text-blue-200 mt-1">Solo efectivo · Promedio: {{ r.ticket_promedio | cop }}</div>
           </div>
           <div class="card p-4 bg-emerald-700 text-white">
-            <div class="text-xs font-bold uppercase text-emerald-100">Total recaudado real</div>
+            <div class="text-xs font-bold uppercase text-emerald-100">Efectivo total recibido</div>
             <div class="text-3xl font-black mt-1">{{ r.total_recaudado | cop }}</div>
-            <div class="text-xs text-emerald-100 mt-1">Incluye {{ r.total_abonos | cop }} en abonos</div>
+            <div class="text-xs text-emerald-100 mt-1">Incluye {{ r.total_abonos | cop }} en abonos en efectivo</div>
           </div>
           <div class="card p-4">
-            <div class="text-xs font-bold uppercase text-slate-500">Ganancia bruta estimada</div>
-            <div class="text-3xl font-black text-emerald-700 mt-1">{{ r.ganancia_bruta | cop }}</div>
-            <div class="text-xs text-slate-500 mt-1">Egresos del periodo: {{ r.total_egresos | cop }}</div>
+            <div class="text-xs font-bold uppercase text-slate-500">Egresos en efectivo</div>
+            <div class="text-3xl font-black text-red-600 mt-1">{{ r.total_egresos | cop }}</div>
+            <div class="text-xs text-slate-500 mt-1">Ganancia bruta (sin fiado): {{ r.ganancia_bruta | cop }}</div>
           </div>
-          <div class="card p-4">
-            <div class="text-xs font-bold uppercase text-slate-500">Total fiado en periodo</div>
-            <div class="text-3xl font-black text-red-600 mt-1">{{ r.total_fiado | cop }}</div>
-            <div class="text-xs text-slate-500 mt-1">Cartera total activa: {{ r.cartera_fiado.total | cop }} ({{ r.cartera_fiado.clientes }})</div>
+          <div class="card p-4 bg-slate-900 text-white">
+            <div class="text-xs font-bold uppercase text-slate-400">Efectivo neto del periodo</div>
+            <div class="text-3xl font-black text-emerald-400 mt-1">{{ (r.efectivo_neto ?? (r.total_recaudado - r.total_egresos)) | cop }}</div>
+            <div class="text-xs text-slate-400 mt-1">Efectivo recibido menos egresos</div>
           </div>
         </div>
 
         <!-- Desglose por método + Top productos -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
           <div class="card p-4 lg:col-span-5">
-            <h3 class="font-extrabold text-lg mb-3">Ventas por método de pago</h3>
+            <h3 class="font-extrabold text-lg mb-3">Resumen por método de pago</h3>
             <div class="flex flex-col gap-3">
-              @for (m of metodos; track m) {
+              <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 flex justify-between items-center">
                 <div>
-                  <div class="flex justify-between text-sm font-bold mb-1">
-                    <span>{{ iconoMetodo[m] }} {{ nombreMetodo[m] }}</span>
-                    <span>{{ r.por_metodo[m] | cop }}</span>
-                  </div>
-                  <div class="h-3 bg-slate-200 rounded-full overflow-hidden">
-                    <div
-                      class="h-full bg-blue-600 rounded-full"
-                      [style.width.%]="r.total_vendido > 0 ? (r.por_metodo[m] / r.total_vendido) * 100 : 0"
-                    ></div>
+                  <div class="font-extrabold text-slate-900">💵 Efectivo</div>
+                  <div class="text-xs text-slate-600">
+                    Ventas: {{ r.total_vendido | cop }} · Abonos efec.: {{ r.total_abonos | cop }}
                   </div>
                 </div>
-              }
+                <div class="text-xl font-black text-emerald-700">{{ r.total_recaudado | cop }}</div>
+              </div>
+
+              <div class="rounded-xl bg-slate-100 border border-slate-200 p-3 flex justify-between items-center">
+                <div>
+                  <div class="font-bold text-slate-800">🏦 Transferencia</div>
+                  <div class="text-xs text-slate-500">
+                    No suma a efectivo · Ventas: {{ (r.total_transferencias || 0) | cop }}
+                    @if ((r.total_abonos_transferencia || 0) > 0) {
+                      · Abonos: {{ r.total_abonos_transferencia | cop }}
+                    }
+                  </div>
+                </div>
+                <div class="text-lg font-extrabold text-slate-700">
+                  {{ ((r.total_transferencias || 0) + (r.total_abonos_transferencia || 0)) | cop }}
+                </div>
+              </div>
+
+              <div class="rounded-xl bg-slate-100 border border-slate-200 p-3 flex justify-between items-center">
+                <div>
+                  <div class="font-bold text-slate-800">📒 Fiado</div>
+                  <div class="text-xs text-slate-500">
+                    No suma hasta abonar · Cartera activa: {{ r.cartera_fiado.total | cop }} ({{ r.cartera_fiado.clientes }})
+                  </div>
+                </div>
+                <div class="text-lg font-extrabold text-slate-700">{{ r.total_fiado | cop }}</div>
+              </div>
             </div>
             @if (r.ventas_anuladas.n > 0) {
               <div class="mt-4 pt-3 border-t text-sm text-red-700 font-bold">
                 ⚠️ Ventas anuladas: {{ r.ventas_anuladas.n }} ({{ r.ventas_anuladas.total | cop }})
+              </div>
+            }
+            @if (r.devoluciones && r.devoluciones.n > 0) {
+              <div class="mt-2 pt-2 border-t text-sm text-amber-800 font-bold">
+                ↩️ Devoluciones registradas: {{ r.devoluciones.n }} ({{ r.devoluciones.total | cop }})
               </div>
             }
           </div>
@@ -100,6 +125,17 @@ import { CopPipe, FechaPipe, hoyISO, ICONO_METODO, NOMBRE_METODO, NumPipe } from
             </div>
           </div>
         </div>
+
+        <!-- Valor total del inventario actual en la tienda (solo precio de venta) -->
+        @if (r.valor_inventario; as inv) {
+          <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-sm font-extrabold text-slate-900">🏪 Valor actual de todo el stock en la tienda</div>
+              <div class="text-xs text-slate-500 mt-0.5">{{ inv.productos_con_stock }} producto(s) con stock · A precio de venta</div>
+            </div>
+            <div class="text-3xl font-black text-blue-800">{{ inv.valor_venta | cop }}</div>
+          </div>
+        }
 
         <!-- Alertas de inventario -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">

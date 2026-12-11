@@ -144,6 +144,35 @@ CREATE TABLE IF NOT EXISTS detalle_ventas (
 CREATE INDEX IF NOT EXISTS idx_detalle_venta ON detalle_ventas(venta_id);
 CREATE INDEX IF NOT EXISTS idx_detalle_producto ON detalle_ventas(producto_id);
 
+CREATE TABLE IF NOT EXISTS devoluciones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  venta_id INTEGER NOT NULL REFERENCES ventas(id) ON DELETE CASCADE,
+  turno_id INTEGER REFERENCES turnos_caja(id),
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+  fecha TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  total_devuelto INTEGER NOT NULL CHECK (total_devuelto >= 0),
+  metodo_reembolso TEXT NOT NULL CHECK (metodo_reembolso IN ('efectivo','nequi','daviplata','transferencia','fiado')),
+  reintegrar_stock INTEGER NOT NULL DEFAULT 1 CHECK (reintegrar_stock IN (0,1)),
+  motivo TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_devoluciones_venta ON devoluciones(venta_id);
+CREATE INDEX IF NOT EXISTS idx_devoluciones_turno ON devoluciones(turno_id);
+CREATE INDEX IF NOT EXISTS idx_devoluciones_fecha ON devoluciones(fecha);
+
+CREATE TABLE IF NOT EXISTS detalle_devoluciones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  devolucion_id INTEGER NOT NULL REFERENCES devoluciones(id) ON DELETE CASCADE,
+  detalle_venta_id INTEGER NOT NULL REFERENCES detalle_ventas(id) ON DELETE CASCADE,
+  producto_id INTEGER REFERENCES productos(id),
+  nombre_producto_snapshot TEXT NOT NULL,
+  cantidad REAL NOT NULL CHECK (cantidad > 0),
+  precio_unitario INTEGER NOT NULL,
+  costo_unitario INTEGER NOT NULL DEFAULT 0,
+  subtotal INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_det_dev_devolucion ON detalle_devoluciones(devolucion_id);
+CREATE INDEX IF NOT EXISTS idx_det_dev_detalle_venta ON detalle_devoluciones(detalle_venta_id);
+
 CREATE TABLE IF NOT EXISTS kardex_movimientos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   producto_id INTEGER NOT NULL REFERENCES productos(id),

@@ -30,7 +30,12 @@ export function resumenTurno(turnoId) {
   }
 
   const v = db
-    .prepare(`SELECT COUNT(*) AS num_ventas, COALESCE(SUM(total), 0) AS total_vendido
+    .prepare(`SELECT COUNT(*) AS num_ventas,
+                COUNT(CASE WHEN EXISTS (
+                  SELECT 1 FROM json_each(detalle_pagos_json) j
+                  WHERE json_extract(j.value, '$.metodo') = 'efectivo' AND json_extract(j.value, '$.monto') > 0
+                ) THEN 1 END) AS num_ventas_efectivo,
+                COALESCE(SUM(total), 0) AS total_vendido_bruto
               FROM ventas WHERE turno_id = ? AND estado = 'completada'`)
     .get(turnoId);
   const anuladas = db.prepare(`SELECT COUNT(*) AS n FROM ventas WHERE turno_id = ? AND estado = 'anulada'`).get(turnoId).n;
@@ -48,30 +53,60 @@ export function resumenTurno(turnoId) {
     .all(turnoId);
   const totalEgresos = egresos.reduce((s, e) => s + e.monto, 0);
 
-  const totalTransferencias = METODOS_TRANSFERENCIA.reduce((s, m) => s + ventasPorMetodo[m], 0);
+  const devolucionesPorMetodo = { efectivo: 0, nequi: 0, daviplata: 0, transferencia: 0, fiado: 0 };
+  for (const r of db
+    .prepare(`SELECT dv.metodo_reembolso AS metodo, SUM(dv.total_devuelto) AS total
+              FROM devoluciones dv JOIN ventas v ON v.id = dv.venta_id
+              WHERE dv.turno_id = ? AND v.estado = 'completada' GROUP BY dv.metodo_reembolso`)
+    .all(turnoId)) {
+    if (r.metodo in devolucionesPorMetodo) devolucionesPorMetodo[r.metodo] = r.total || 0;
+  }
+  const numDevoluciones = db
+    .prepare(`SELECT COUNT(*) AS n FROM devoluciones dv JOIN ventas v ON v.id = dv.venta_id
+              WHERE dv.turno_id = ? AND v.estado = 'completada'`)
+    .get(turnoId).n;
+  const totalDevoluciones = Object.values(devolucionesPorMetodo).reduce((s, x) => s + x, 0);
+  const devolucionesEfectivo = devolucionesPorMetodo.efectivo;
+  const devolucionesTransferencia = METODOS_TRANSFERENCIA.reduce((s, m) => s + devolucionesPorMetodo[m], 0);
+  const devolucionesReales = totalDevoluciones - devolucionesPorMetodo.fiado;
+
+  const totalTransferencias = METODOS_TRANSFERENCIA.reduce((s, m) => s + ventasPorMetodo[m], 0) + ventasPorMetodo.tarjeta;
   const abonosEfectivo = abonosPorMetodo.efectivo;
   const abonosTransferencia = METODOS_TRANSFERENCIA.reduce((s, m) => s + abonosPorMetodo[m], 0);
-  const efectivoEsperado = turno.monto_base + ventasPorMetodo.efectivo + abonosEfectivo - totalEgresos;
+  const ventasEfectivoNeto = ventasPorMetodo.efectivo - devolucionesEfectivo;
+  const transferenciasNeto = totalTransferencias - devolucionesTransferencia;
+  const fiadoNeto = ventasPorMetodo.fiado - devolucionesPorMetodo.fiado;
+  const efectivoEsperado = turno.monto_base + ventasPorMetodo.efectivo + abonosEfectivo - totalEgresos - devolucionesEfectivo;
 
   return {
     turno,
     num_ventas: v.num_ventas,
+    num_ventas_efectivo: v.num_ventas_efectivo,
     ventas_anuladas: anuladas,
-    total_vendido: v.total_vendido,
+    num_devoluciones: numDevoluciones,
+    // Total vendido muestra únicamente lo vendido en efectivo (sin transferencias ni fiado)
+    total_vendido: ventasEfectivoNeto,
     ventas_por_metodo: ventasPorMetodo,
     abonos_por_metodo: abonosPorMetodo,
+    devoluciones_por_metodo: devolucionesPorMetodo,
     egresos,
     totales: {
       monto_base: turno.monto_base,
       ventas_efectivo: ventasPorMetodo.efectivo,
-      total_transferencias: totalTransferencias,
+      ventas_efectivo_neto: ventasEfectivoNeto,
+      total_transferencias: transferenciasNeto,
       total_tarjeta: ventasPorMetodo.tarjeta,
-      total_fiado: ventasPorMetodo.fiado,
+      total_fiado: fiadoNeto,
       total_abonos_efectivo: abonosEfectivo,
       total_abonos_transferencia: abonosTransferencia,
       total_egresos: totalEgresos,
+      total_devoluciones: totalDevoluciones,
+      total_devoluciones_efectivo: devolucionesEfectivo,
+      total_devoluciones_transferencia: devolucionesTransferencia,
+      total_devoluciones_fiado: devolucionesPorMetodo.fiado,
       total_efectivo_esperado: efectivoEsperado,
-      total_recaudado: v.total_vendido - ventasPorMetodo.fiado + abonosEfectivo + abonosTransferencia,
+      // Recaudado en mano: solo efectivo (ventas efectivo neto + abonos en efectivo)
+      total_recaudado: ventasEfectivoNeto + abonosEfectivo,
     },
   };
 }

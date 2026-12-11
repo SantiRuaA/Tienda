@@ -1,21 +1,20 @@
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ApiService, errorMsg, ToastService, TurnoService } from '../../core/services';
-import { Abono, Cliente, MetodoAbono, Venta } from '../../core/models';
-import { CopPipe, FechaPipe, MetodoPipe, normalizar } from '../../core/format';
+import { ApiService, ConfigService, errorMsg, ToastService, TurnoService } from '../../core/services';
+import { PrintService } from '../../core/print.service';
+import { Abono, Cliente, DetalleVenta, MetodoAbono, Venta } from '../../core/models';
+import { CopPipe, FechaPipe, MetodoPipe, normalizar, NumPipe, unidadPeso } from '../../core/format';
 import { ModalComponent } from '../../shared/modal.component';
 import { TecladoComponent } from '../../shared/teclado.component';
 
 const METODOS_ABONO: { id: MetodoAbono; label: string; icono: string }[] = [
   { id: 'efectivo', label: 'Efectivo', icono: '💵' },
-  { id: 'nequi', label: 'Nequi', icono: '📱' },
-  { id: 'daviplata', label: 'Daviplata', icono: '📲' },
   { id: 'transferencia', label: 'Transferencia', icono: '🏦' },
 ];
 
 @Component({
   selector: 'app-fiados-page',
-  imports: [FormsModule, CopPipe, FechaPipe, MetodoPipe, ModalComponent, TecladoComponent],
+  imports: [FormsModule, CopPipe, FechaPipe, MetodoPipe, NumPipe, ModalComponent, TecladoComponent],
   template: `
     <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 overflow-hidden">
       <!-- Lista de clientes -->
@@ -113,11 +112,11 @@ const METODOS_ABONO: { id: MetodoAbono; label: string; icono: string }[] = [
 
           <!-- Pestañas compras / abonos -->
           <div class="flex gap-2 px-4 pt-3 shrink-0">
+            <button type="button" class="btn min-h-11" [class]="tab() === 'ventas' ? 'btn-primary' : 'btn-light'" (click)="tab.set('ventas')">
+              🧾 Productos fiados ({{ det.ventas.length }})
+            </button>
             <button type="button" class="btn min-h-11" [class]="tab() === 'abonos' ? 'btn-primary' : 'btn-light'" (click)="tab.set('abonos')">
               💵 Abonos ({{ det.abonos.length }})
-            </button>
-            <button type="button" class="btn min-h-11" [class]="tab() === 'ventas' ? 'btn-primary' : 'btn-light'" (click)="tab.set('ventas')">
-              🧾 Compras fiadas ({{ det.ventas.length }})
             </button>
           </div>
 
@@ -142,28 +141,95 @@ const METODOS_ABONO: { id: MetodoAbono; label: string; icono: string }[] = [
                 </tbody>
               </table>
             } @else {
-              <table class="tabla">
-                <thead>
-                  <tr><th>Ticket</th><th>Fecha</th><th>Estado</th><th class="text-right">Total venta</th><th class="text-right">Valor fiado</th></tr>
-                </thead>
-                <tbody>
-                  @for (v of det.ventas; track v.id) {
-                    <tr [class.opacity-50]="v.estado === 'anulada'">
-                      <td class="font-bold">{{ v.numero_ticket }}</td>
-                      <td class="text-sm">{{ v.fecha | fechaCo }}</td>
-                      <td>
-                        <span class="badge" [class]="v.estado === 'anulada' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-800'">
-                          {{ v.estado === 'anulada' ? 'Anulada' : 'Completada' }}
-                        </span>
-                      </td>
-                      <td class="text-right">{{ v.total | cop }}</td>
-                      <td class="text-right font-black text-red-700">{{ v.monto_fiado | cop }}</td>
-                    </tr>
-                  } @empty {
-                    <tr><td colspan="5" class="text-center text-slate-400 py-8">Sin compras fiadas.</td></tr>
-                  }
-                </tbody>
-              </table>
+              <div class="flex flex-col gap-3">
+                @for (v of det.ventas; track v.id) {
+                  <div
+                    class="rounded-2xl border overflow-hidden"
+                    [class]="v.estado === 'anulada' ? 'border-red-200 bg-red-50/60 opacity-65' : 'border-slate-200 bg-white'"
+                  >
+                    <!-- Cabecera del ticket fiado -->
+                    <div class="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-black text-blue-900">{{ v.numero_ticket }}</span>
+                        <span class="text-xs text-slate-500">{{ v.fecha | fechaCo }}</span>
+                        @if (v.usuario_nombre) {
+                          <span class="text-xs text-slate-500">· {{ v.usuario_nombre }}</span>
+                        }
+                        @if (v.estado === 'anulada') {
+                          <span class="badge bg-red-600 text-white text-xs">Anulada</span>
+                        } @else if ((v.devuelto_fiado || v.total_devuelto || 0) > 0) {
+                          <span class="badge bg-amber-200 text-amber-950 text-xs">Con devolución</span>
+                        }
+                      </div>
+                      <div class="flex items-center gap-2.5">
+                        <div class="text-right">
+                          <div class="text-base font-black text-red-700 leading-tight">
+                            Fiado: {{ v.monto_fiado | cop }}
+                          </div>
+                          @if ((v.devuelto_fiado || 0) > 0) {
+                            <div class="text-xs font-bold text-emerald-700">Desc. devolución: −{{ v.devuelto_fiado | cop }}</div>
+                          }
+                        </div>
+                        <button
+                          type="button"
+                          class="btn btn-light min-h-10 px-3 text-xs font-bold shrink-0"
+                          (click)="imprimirTicket(v.id)"
+                          title="Imprimir ticket de esta compra fiada"
+                        >
+                          🖨️ Imprimir
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Detalle producto por producto -->
+                    <table class="w-full text-sm">
+                      <thead>
+                        <tr class="text-xs uppercase text-slate-500 border-b border-slate-100">
+                          <th class="text-left font-bold px-3.5 py-1.5">Producto</th>
+                          <th class="text-right font-bold px-2 py-1.5">Cant.</th>
+                          <th class="text-right font-bold px-2 py-1.5">P. Unit</th>
+                          <th class="text-right font-bold px-3.5 py-1.5">Subtotal</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-slate-100">
+                        @for (d of v.detalles || []; track d.id) {
+                          <tr>
+                            <td class="px-3.5 py-2 font-semibold text-slate-900">
+                              <span>{{ d.nombre_producto_snapshot }}</span>
+                              @if ((d.cantidad_devuelta || 0) > 0) {
+                                <span class="ml-1.5 badge bg-amber-200 text-amber-950 text-xs">
+                                  ↩️ Devuelto: {{ d.cantidad_devuelta | num }}{{ sufijoUnidad(d) }}
+                                </span>
+                              }
+                            </td>
+                            <td class="px-2 py-2 text-right whitespace-nowrap text-slate-700">
+                              {{ d.cantidad | num }}{{ sufijoUnidad(d) }}
+                            </td>
+                            <td class="px-2 py-2 text-right whitespace-nowrap text-slate-600">
+                              {{ d.precio_unitario | cop }}
+                            </td>
+                            <td class="px-3.5 py-2 text-right whitespace-nowrap font-bold text-slate-900">
+                              {{ d.subtotal | cop }}
+                            </td>
+                          </tr>
+                        } @empty {
+                          <tr>
+                            <td colspan="4" class="px-3.5 py-2 text-center text-slate-400 text-xs">Sin detalle de productos.</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+
+                    @if (v.descuento > 0) {
+                      <div class="px-3.5 py-1.5 bg-slate-50 border-t border-slate-100 text-right text-xs font-semibold text-slate-600">
+                        Descuento aplicado: −{{ v.descuento | cop }}
+                      </div>
+                    }
+                  </div>
+                } @empty {
+                  <div class="text-center text-slate-400 py-10">Sin compras fiadas registradas.</div>
+                }
+              </div>
             }
           </div>
         } @else {
@@ -259,6 +325,8 @@ export class FiadosPage implements OnInit {
   private api = inject(ApiService);
   private toast = inject(ToastService);
   private turno = inject(TurnoService);
+  private cfg = inject(ConfigService);
+  private print = inject(PrintService);
 
   Math = Math;
   metodosAbono = METODOS_ABONO;
@@ -266,7 +334,7 @@ export class FiadosPage implements OnInit {
   clientes = signal<Cliente[]>([]);
   busqueda = signal('');
   seleccionado = signal<{ cliente: Cliente; ventas: Venta[]; abonos: Abono[] } | null>(null);
-  tab = signal<'abonos' | 'ventas'>('abonos');
+  tab = signal<'abonos' | 'ventas'>('ventas');
 
   modalCliente = signal(false);
   formCliente = { id: 0, nombre: '', telefono: '', apodo_referencia: '', cupo_maximo: 0 };
@@ -357,6 +425,20 @@ export class FiadosPage implements OnInit {
     } catch (e) {
       this.toast.error(errorMsg(e));
     }
+  }
+
+  async imprimirTicket(ventaId: number) {
+    try {
+      const venta = await this.api.get<Venta>(`/ventas/${ventaId}`);
+      await this.print.imprimirVenta(venta);
+    } catch (e) {
+      this.toast.error(errorMsg(e));
+    }
+  }
+
+  sufijoUnidad(d: DetalleVenta): string {
+    if (!d.producto_id || !d.tipo_venta || d.tipo_venta === 'unidad') return '';
+    return ` ${unidadPeso(this.cfg.config())}`;
   }
 
   agregarDigitos(actual: number, d: string): number {

@@ -83,6 +83,15 @@ try {
   const turno = (await api('POST', '/turnos/abrir', { monto_base: 100000 }, T)).data;
   check(turno.turno.estado === 'abierto', 'Turno abierto con base $100.000');
 
+  await api('PATCH', '/turnos/actual/base', { monto_base: 120000, motivo: 'Error' }, T, [403]);
+  check(true, 'Cajero no puede ajustar base del turno');
+  await api('PATCH', '/turnos/actual/base', { monto_base: 120000 }, A, [400]);
+  check(true, 'Ajuste de base sin motivo rechazado');
+  await api('PATCH', '/turnos/actual/base', { monto_base: 100000, motivo: 'Sin cambio' }, A, [400]);
+  check(true, 'Ajuste de base sin cambio rechazado');
+  const baseAjustada = (await api('PATCH', '/turnos/actual/base', { monto_base: 120000, motivo: 'Error al digitar' }, A)).data;
+  check(baseAjustada.totales.monto_base === 120000 && baseAjustada.totales.total_efectivo_esperado === 120000 && baseAjustada.turno.observaciones.includes('Error al digitar'), 'Admin ajusta base del turno a $120.000 con registro');
+
   const porCodigo = (await api('GET', '/productos/codigo/7702535011119', null, T)).data;
   check(porCodigo.id === coca.id, 'Búsqueda por código de barras');
 
@@ -154,17 +163,113 @@ try {
   const tipos = new Set(kardex.map((k) => k.tipo));
   check(['salida_venta', 'entrada_compra', 'devolucion_anulacion'].every((t) => tipos.has(t)), 'Kardex de huevo con salida, entrada y devolución');
 
+  // --- Devoluciones parciales sobre ventas ya realizadas ---
+  const cocaDetV1 = v1.detalles.find((d) => d.producto_id === coca.id);
+  const quesoDetV1 = v1.detalles.find((d) => d.producto_id === queso.id);
+  const cocaAntesDev = (await api('GET', `/productos/${coca.id}`, null, T)).data.stock_actual;
+  const quesoAntesDev = (await api('GET', `/productos/${queso.id}`, null, T)).data.stock_actual;
+
+  // Rechazar devolución sobre venta anulada
+  await api('POST', `/ventas/${v2.id}/devoluciones`, {
+    items: [{ detalle_venta_id: v2.detalles[0].id, cantidad: 1 }],
+    metodo_reembolso: 'efectivo',
+  }, T, [409]);
+  check(true, 'Devolución sobre venta anulada rechazada');
+
+  // Devolver 1 de 2 Coca-Colas + 0.1 lb de queso con reintegro de stock en efectivo
+  const dev1 = (await api('POST', `/ventas/${v1.id}/devoluciones`, {
+    items: [
+      { detalle_venta_id: cocaDetV1.id, cantidad: 1 },
+      { detalle_venta_id: quesoDetV1.id, cantidad: 0.1 },
+    ],
+    metodo_reembolso: 'efectivo',
+    reintegrar_stock: true,
+    motivo: 'Cliente cambió de opinión',
+  }, T)).data;
+  const cocaDespDev = (await api('GET', `/productos/${coca.id}`, null, T)).data.stock_actual;
+  const quesoDespDev = (await api('GET', `/productos/${queso.id}`, null, T)).data.stock_actual;
+  check(dev1.devolucion.total_devuelto === 3000 + 1600, `Devolución parcial registrada ($${dev1.devolucion.total_devuelto})`);
+  check(cocaDespDev === cocaAntesDev + 1 && quesoDespDev === Math.round((quesoAntesDev + 0.1) * 1000) / 1000, 'Stock reintegrado en devolución parcial (unidad y fracción)');
+  check(dev1.venta.detalles.find((d) => d.id === cocaDetV1.id).cantidad_disponible === 1, 'Cantidad disponible actualizada en detalle de venta');
+
+  // Rechazar devolver más de lo disponible
+  await api('POST', `/ventas/${v1.id}/devoluciones`, {
+    items: [{ detalle_venta_id: cocaDetV1.id, cantidad: 2 }],
+    metodo_reembolso: 'efectivo',
+  }, T, [400]);
+  check(true, 'Devolución superior a lo disponible rechazada');
+
+  // Rechazar anular venta que ya tiene devoluciones
+  await api('POST', `/ventas/${v1.id}/anular`, { motivo: 'Prueba', pin_admin: '1234' }, T, [409]);
+  check(true, 'Anulación bloqueada en venta con devoluciones previas');
+
+  // Devolución sin reintegro de stock (ej. producto dañado)
+  const huevoDetV1 = v1.detalles.find((d) => d.producto_id === huevo.id);
+  const huevoAntesDanado = (await api('GET', `/productos/${huevo.id}`, null, T)).data.stock_actual;
+  const dev2 = (await api('POST', `/ventas/${v1.id}/devoluciones`, {
+    items: [{ detalle_venta_id: huevoDetV1.id, cantidad: 2 }],
+    metodo_reembolso: 'nequi',
+    reintegrar_stock: false,
+    motivo: 'Huevos rotos',
+  }, T)).data;
+  const huevoDespDanado = (await api('GET', `/productos/${huevo.id}`, null, T)).data.stock_actual;
+  check(dev2.devolucion.total_devuelto === 1400 && huevoDespDanado === huevoAntesDanado, 'Devolución sin reintegro (dañado) no suma stock');
+
+  // Devolución sobre venta fiada descontando deuda del cliente
+  const jhon = clientes.find((c) => c.nombre.startsWith('Jhon'));
+  const vFiada = (await api('POST', '/ventas', {
+    items: [{ producto_id: coca.id, cantidad: 3 }],
+    metodo_pago: 'fiado',
+    cliente_fiado_id: jhon.id,
+  }, T)).data;
+  const cocaAntesFiadoDev = (await api('GET', `/productos/${coca.id}`, null, T)).data.stock_actual;
+  const devFiado = (await api('POST', `/ventas/${vFiada.id}/devoluciones`, {
+    items: [{ detalle_venta_id: vFiada.detalles[0].id, cantidad: 1 }],
+    metodo_reembolso: 'fiado',
+    reintegrar_stock: true,
+    motivo: 'Llevó de más',
+  }, T)).data;
+  const jhonInfo = (await api('GET', `/clientes/${jhon.id}`, null, T)).data;
+  const jhonDesp = jhonInfo.cliente;
+  const cocaDespFiadoDev = (await api('GET', `/productos/${coca.id}`, null, T)).data.stock_actual;
+  check(devFiado.devolucion.total_devuelto === 3000 && jhonDesp.saldo_actual === 6000 && cocaDespFiadoDev === cocaAntesFiadoDev + 1, 'Devolución a fiado descuenta deuda y devuelve stock');
+  check(
+    jhonInfo.ventas[0]?.detalles?.length === 1 &&
+      jhonInfo.ventas[0].detalles[0].nombre_producto_snapshot === coca.nombre &&
+      jhonInfo.ventas[0].detalles[0].cantidad === 3 &&
+      jhonInfo.ventas[0].detalles[0].cantidad_devuelta === 1,
+    'Detalle de fiado incluye productos uno por uno con cantidades y devoluciones'
+  );
+
   const resumen = (await api('GET', '/turnos/actual', null, T)).data;
-  const esperado = 100000 + v1.total + 2000 + 5000 - 30000;
-  check(resumen.totales.total_efectivo_esperado === esperado, `Efectivo esperado del turno ${esperado}`);
-  check(resumen.abonos_por_metodo.nequi === 10000, 'Abono Nequi sumado al turno');
+  const esperado = 120000 + v1.total + 2000 + 5000 - 30000 - 4600;
+  const vendidoSoloEfectivo = v1.total + 2000 - 4600;
+  check(resumen.totales.total_efectivo_esperado === esperado, `Efectivo esperado del turno ${esperado} (descuenta devolución en efectivo)`);
+  check(resumen.total_vendido === vendidoSoloEfectivo, `Total vendido en turno es solo efectivo (${vendidoSoloEfectivo}, sin transferencias ni fiado)`);
+  check(resumen.totales.total_devoluciones === 4600 + 1400 + 3000 && resumen.totales.total_devoluciones_efectivo === 4600, 'Totales de devoluciones en turno');
+  check(resumen.abonos_por_metodo.nequi === 10000 && resumen.totales.total_abonos_efectivo === 5000, 'Abonos separados: efectivo ($5.000) vs transferencia ($10.000)');
 
   const cierre = (await api('POST', '/turnos/cerrar', { efectivo_contado: esperado - 500 }, T)).data;
   check(cierre.turno.estado === 'cerrado' && cierre.turno.diferencia === -500, 'Cierre de turno con faltante de $500');
 
   const rep = (await api('GET', '/reportes/resumen', null, A)).data;
-  check(rep.num_ventas === 2 && rep.total_abonos === 15000, 'Reporte del día (2 ventas vigentes, abonos $15.000)');
+  check(
+    rep.num_ventas === 2 &&
+      rep.total_vendido === vendidoSoloEfectivo &&
+      rep.total_abonos === 5000 &&
+      rep.total_abonos_transferencia === 10000 &&
+      rep.total_recaudado === vendidoSoloEfectivo + 5000 &&
+      rep.devoluciones.n === 3 &&
+      rep.devoluciones.total === 9000,
+    'Reporte del día muestra solo efectivo en totales principales (sin transferencias ni fiado)'
+  );
   check(rep.ganancia_bruta > 0, `Ganancia bruta estimada ${rep.ganancia_bruta}`);
+  check(
+    rep.valor_inventario.productos_con_stock > 0 &&
+      rep.valor_inventario.valor_venta > rep.valor_inventario.valor_costo &&
+      rep.valor_inventario.ganancia_potencial === rep.valor_inventario.valor_venta - rep.valor_inventario.valor_costo,
+    `Valor del inventario en stock: venta $${rep.valor_inventario.valor_venta} / costo $${rep.valor_inventario.valor_costo}`
+  );
 
   const csv = await fetch(`${BASE}/ventas/exportar/csv`, { headers: { Authorization: `Bearer ${A}` } }).then((r) => r.text());
   check(csv.includes('T-00001'), 'Exportación de ventas a CSV');

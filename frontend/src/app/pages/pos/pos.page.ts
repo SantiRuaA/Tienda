@@ -8,8 +8,8 @@ import { ModalComponent } from '../../shared/modal.component';
 import { TecladoComponent } from '../../shared/teclado.component';
 
 const BILLETES = [2000, 5000, 10000, 20000, 50000, 100000];
-const METODOS_COBRO: MetodoPago[] = ['efectivo', 'nequi', 'daviplata', 'transferencia', 'tarjeta', 'fiado', 'mixto'];
-const METODOS_MIXTOS: MetodoParcial[] = ['efectivo', 'nequi', 'daviplata', 'transferencia', 'tarjeta', 'fiado'];
+const METODOS_COBRO: MetodoPago[] = ['efectivo', 'transferencia', 'fiado'];
+const METODOS_MIXTOS: MetodoParcial[] = ['efectivo', 'transferencia', 'fiado'];
 
 @Component({
   selector: 'app-pos-page',
@@ -425,15 +425,15 @@ const METODOS_MIXTOS: MetodoParcial[] = ['efectivo', 'nequi', 'daviplata', 'tran
               <div class="text-4xl font-black text-emerald-400 mt-1">{{ total() | cop }}</div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-1 gap-2.5">
               @for (m of metodosCobro; track m) {
                 <button
                   type="button"
-                  class="btn justify-start px-3"
+                  class="btn justify-start px-4 min-h-14 text-lg font-extrabold"
                   [class]="metodoPago() === m ? 'btn-sel shadow' : 'btn-light'"
                   (click)="seleccionarMetodo(m)"
                 >
-                  <span>{{ iconoMetodo[m] }}</span>
+                  <span class="text-2xl">{{ iconoMetodo[m] }}</span>
                   <span>{{ nombreMetodo[m] }}</span>
                 </button>
               }
@@ -575,9 +575,9 @@ const METODOS_MIXTOS: MetodoParcial[] = ['efectivo', 'nequi', 'daviplata', 'tran
                 <div class="text-2xl font-black text-slate-900">Pago con {{ nombreMetodo[metodoPago()] }}</div>
                 <p class="text-slate-600">
                   @if (metodoPago() === 'fiado') {
-                    El valor de <b>{{ total() | cop }}</b> se cargará al saldo del cliente seleccionado.
+                    El valor de <b>{{ total() | cop }}</b> se cargará al saldo del cliente seleccionado (no suma al efectivo hasta que se abone).
                   } @else {
-                    Verifique el comprobante por <b>{{ total() | cop }}</b> y confirme la venta.
+                    Nequi, Daviplata o banco. Verifique el comprobante por <b>{{ total() | cop }}</b> y confirme la venta (no suma al efectivo en caja).
                   }
                 </p>
               </div>

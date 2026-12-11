@@ -3,6 +3,7 @@ export type TipoVenta = 'unidad' | 'peso_gramos' | 'valor_libre';
 export type MetodoPago = 'efectivo' | 'nequi' | 'daviplata' | 'transferencia' | 'tarjeta' | 'fiado' | 'mixto';
 export type MetodoParcial = Exclude<MetodoPago, 'mixto'>;
 export type MetodoAbono = 'efectivo' | 'nequi' | 'daviplata' | 'transferencia';
+export type MetodoReembolso = 'efectivo' | 'nequi' | 'daviplata' | 'transferencia' | 'fiado';
 
 export interface Usuario {
   id: number;
@@ -69,6 +70,36 @@ export interface DetalleVenta {
   costo_unitario: number;
   subtotal: number;
   tipo_venta?: TipoVenta | null;
+  cantidad_devuelta?: number;
+  subtotal_devuelto?: number;
+  cantidad_disponible?: number;
+}
+
+export interface DetalleDevolucion {
+  id: number;
+  devolucion_id: number;
+  detalle_venta_id: number;
+  producto_id: number | null;
+  nombre_producto_snapshot: string;
+  cantidad: number;
+  precio_unitario: number;
+  costo_unitario: number;
+  subtotal: number;
+  tipo_venta?: TipoVenta | null;
+}
+
+export interface Devolucion {
+  id: number;
+  venta_id: number;
+  turno_id: number | null;
+  usuario_id: number;
+  usuario_nombre?: string;
+  fecha: string;
+  total_devuelto: number;
+  metodo_reembolso: MetodoReembolso;
+  reintegrar_stock: number;
+  motivo: string | null;
+  detalles?: DetalleDevolucion[];
 }
 
 export interface Venta {
@@ -91,6 +122,12 @@ export interface Venta {
   estado: 'completada' | 'anulada';
   motivo_anulacion: string | null;
   detalles?: DetalleVenta[];
+  devoluciones?: Devolucion[];
+  total_devuelto?: number;
+  total_neto?: number;
+  num_devoluciones?: number;
+  devuelta_completa?: boolean;
+  devuelto_fiado?: number;
   num_items?: number;
   monto_fiado?: number;
 }
@@ -151,12 +188,17 @@ export interface Turno {
 export interface TotalesTurno {
   monto_base: number;
   ventas_efectivo: number;
+  ventas_efectivo_neto?: number;
   total_transferencias: number;
   total_tarjeta: number;
   total_fiado: number;
   total_abonos_efectivo: number;
   total_abonos_transferencia: number;
   total_egresos: number;
+  total_devoluciones?: number;
+  total_devoluciones_efectivo?: number;
+  total_devoluciones_transferencia?: number;
+  total_devoluciones_fiado?: number;
   total_efectivo_esperado: number;
   total_recaudado: number;
 }
@@ -164,10 +206,13 @@ export interface TotalesTurno {
 export interface ResumenTurno {
   turno: Turno;
   num_ventas: number;
+  num_ventas_efectivo?: number;
   ventas_anuladas: number;
+  num_devoluciones?: number;
   total_vendido: number;
   ventas_por_metodo: Record<MetodoParcial, number>;
   abonos_por_metodo: Record<MetodoAbono, number>;
+  devoluciones_por_metodo?: Record<MetodoReembolso, number>;
   egresos: Egreso[];
   totales: TotalesTurno;
 }
@@ -203,15 +248,20 @@ export interface ResumenReporte {
   desde: string;
   hasta: string;
   num_ventas: number;
+  num_ventas_total?: number;
   total_vendido: number;
   descuentos: number;
   ticket_promedio: number;
+  total_transferencias?: number;
   total_fiado: number;
   total_abonos: number;
+  total_abonos_transferencia?: number;
   total_recaudado: number;
+  efectivo_neto?: number;
   ganancia_bruta: number;
   total_egresos: number;
   ventas_anuladas: { n: number; total: number };
+  devoluciones?: { n: number; total: number; por_metodo: Record<MetodoReembolso, number> };
   por_metodo: Record<MetodoParcial, number>;
   abonos_por_metodo: Record<MetodoAbono, number>;
   top_productos: { producto_id: number; nombre: string; tipo_venta: TipoVenta | null; cantidad: number; total: number; ganancia: number }[];
@@ -220,4 +270,11 @@ export interface ResumenReporte {
   stock_bajo: { id: number; nombre: string; stock_actual: number; stock_minimo: number; tipo_venta: TipoVenta }[];
   vencimientos: { id: number; nombre: string; fecha_vencimiento: string; stock_actual: number; dias_para_vencer: number }[];
   cartera_fiado: { total: number; clientes: number };
+  valor_inventario?: {
+    productos_con_stock: number;
+    total_unidades: number;
+    valor_costo: number;
+    valor_venta: number;
+    ganancia_potencial: number;
+  };
 }

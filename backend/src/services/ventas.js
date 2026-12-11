@@ -1,12 +1,13 @@
-// Ventas, anulaciones y abonos de fiado: todo dentro de transacciones atómicas SQLite.
+// Ventas, devoluciones, anulaciones y abonos de fiado: todo dentro de transacciones atómicas SQLite.
 import { db } from '../db.js';
 import { HttpError, entero, numero, texto, redondear3 } from '../util.js';
-import { exigirTurnoAbierto } from './turnos.js';
+import { exigirTurnoAbierto, turnoAbierto } from './turnos.js';
 import { buscarUsuarioPorPin } from '../auth.js';
 
 export const METODOS_VENTA = ['efectivo', 'nequi', 'daviplata', 'transferencia', 'tarjeta', 'fiado', 'mixto'];
 const METODOS_PARCIALES = ['efectivo', 'nequi', 'daviplata', 'transferencia', 'tarjeta', 'fiado'];
 export const METODOS_ABONO = ['efectivo', 'nequi', 'daviplata', 'transferencia'];
+export const METODOS_REEMBOLSO = ['efectivo', 'nequi', 'daviplata', 'transferencia', 'fiado'];
 
 const stmts = {
   producto: db.prepare('SELECT * FROM productos WHERE id = ?'),
@@ -17,6 +18,12 @@ const stmts = {
   insDetalle: db.prepare(`INSERT INTO detalle_ventas
     (venta_id, producto_id, nombre_producto_snapshot, cantidad, precio_unitario, costo_unitario, subtotal)
     VALUES (?, ?, ?, ?, ?, ?, ?)`),
+  insDevolucion: db.prepare(`INSERT INTO devoluciones
+    (venta_id, turno_id, usuario_id, total_devuelto, metodo_reembolso, reintegrar_stock, motivo)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`),
+  insDetalleDevolucion: db.prepare(`INSERT INTO detalle_devoluciones
+    (devolucion_id, detalle_venta_id, producto_id, nombre_producto_snapshot, cantidad, precio_unitario, costo_unitario, subtotal)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
   setStock: db.prepare("UPDATE productos SET stock_actual = ?, actualizado_en = datetime('now','localtime') WHERE id = ?"),
   insKardex: db.prepare(`INSERT INTO kardex_movimientos
     (producto_id, tipo, cantidad, stock_anterior, stock_nuevo, referencia_id, motivo, usuario_id)
@@ -121,9 +128,39 @@ export function obtenerVenta(id) {
   if (!venta) throw new HttpError(404, 'Venta no encontrada.');
   venta.pagos = JSON.parse(venta.detalle_pagos_json || '[]');
   venta.detalles = db
-    .prepare(`SELECT d.*, p.tipo_venta FROM detalle_ventas d LEFT JOIN productos p ON p.id = d.producto_id
+    .prepare(`SELECT d.*, p.tipo_venta,
+                COALESCE((SELECT SUM(dd.cantidad) FROM detalle_devoluciones dd WHERE dd.detalle_venta_id = d.id), 0) AS cantidad_devuelta,
+                COALESCE((SELECT SUM(dd.subtotal) FROM detalle_devoluciones dd WHERE dd.detalle_venta_id = d.id), 0) AS subtotal_devuelto
+              FROM detalle_ventas d LEFT JOIN productos p ON p.id = d.producto_id
               WHERE d.venta_id = ? ORDER BY d.id`)
+    .all(id)
+    .map((d) => {
+      const cantidad_devuelta = redondear3(d.cantidad_devuelta || 0);
+      const cantidad_disponible = Math.max(0, redondear3(d.cantidad - cantidad_devuelta));
+      return { ...d, cantidad_devuelta, cantidad_disponible };
+    });
+
+  const devoluciones = db
+    .prepare(`SELECT dv.*, u.nombre AS usuario_nombre
+              FROM devoluciones dv JOIN usuarios u ON u.id = dv.usuario_id
+              WHERE dv.venta_id = ? ORDER BY dv.id DESC`)
     .all(id);
+  const detDevs = db
+    .prepare(`SELECT dd.*, p.tipo_venta
+              FROM detalle_devoluciones dd
+              JOIN devoluciones dv ON dv.id = dd.devolucion_id
+              LEFT JOIN productos p ON p.id = dd.producto_id
+              WHERE dv.venta_id = ? ORDER BY dd.id`)
+    .all(id);
+  const porDev = new Map();
+  for (const dd of detDevs) {
+    if (!porDev.has(dd.devolucion_id)) porDev.set(dd.devolucion_id, []);
+    porDev.get(dd.devolucion_id).push(dd);
+  }
+  venta.devoluciones = devoluciones.map((dv) => ({ ...dv, detalles: porDev.get(dv.id) || [] }));
+  venta.total_devuelto = venta.devoluciones.reduce((s, dv) => s + dv.total_devuelto, 0);
+  venta.total_neto = Math.max(0, venta.total - venta.total_devuelto);
+  venta.devuelta_completa = venta.detalles.length > 0 && venta.detalles.every((d) => d.cantidad_disponible <= 0);
   return venta;
 }
 
@@ -181,6 +218,9 @@ export function anularVenta(id, body, usuario) {
   const ejecutar = db.transaction(() => {
     const venta = obtenerVenta(id);
     if (venta.estado === 'anulada') throw new HttpError(409, 'La venta ya estaba anulada.');
+    if (venta.devoluciones.length > 0) {
+      throw new HttpError(409, 'Esta venta ya tiene devoluciones registradas. Use "Devolver" para devolver los productos restantes.');
+    }
     db.prepare("UPDATE ventas SET estado = 'anulada', motivo_anulacion = ? WHERE id = ?")
       .run(`${motivo} (autorizó: ${admin.nombre})`, id);
     for (const d of venta.detalles) {
@@ -195,6 +235,119 @@ export function anularVenta(id, body, usuario) {
   });
   ejecutar();
   return obtenerVenta(id);
+}
+
+export function registrarDevolucion(ventaId, body, usuario) {
+  const metodo = body.metodo_reembolso || 'efectivo';
+  if (!METODOS_REEMBOLSO.includes(metodo)) throw new HttpError(400, 'Método de reembolso inválido.');
+  const reintegrarStock = body.reintegrar_stock === undefined ? true : Boolean(body.reintegrar_stock);
+  const motivo = texto(body.motivo, 'motivo de devolución', { max: 200 });
+
+  if (!Array.isArray(body.items) || body.items.length === 0) {
+    throw new HttpError(400, 'Seleccione al menos un producto para devolver.');
+  }
+
+  // Agrupar cantidades si se repite el mismo detalle_venta_id
+  const solicitados = new Map();
+  for (const it of body.items) {
+    const detId = Number(it.detalle_venta_id);
+    if (!Number.isInteger(detId) || detId <= 0) throw new HttpError(400, 'Ítem de devolución inválido.');
+    const cant = numero(it.cantidad, 'cantidad a devolver', { min: 0.001 });
+    solicitados.set(detId, redondear3((solicitados.get(detId) || 0) + cant));
+  }
+
+  const ejecutar = db.transaction(() => {
+    const venta = obtenerVenta(ventaId);
+    if (venta.estado !== 'completada') {
+      throw new HttpError(409, 'No se pueden registrar devoluciones sobre una venta anulada.');
+    }
+    if (venta.devuelta_completa) {
+      throw new HttpError(409, 'Todos los productos de esta venta ya fueron devueltos.');
+    }
+    if (metodo === 'fiado' && !venta.cliente_fiado_id) {
+      throw new HttpError(400, 'Esta venta no está asociada a un cliente de fiado.');
+    }
+
+    const turno = metodo === 'efectivo' ? exigirTurnoAbierto() : turnoAbierto();
+    const detallesPorId = new Map(venta.detalles.map((d) => [d.id, d]));
+
+    const lineas = [];
+    for (const [detId, rawCant] of solicitados.entries()) {
+      const d = detallesPorId.get(detId);
+      if (!d) throw new HttpError(400, 'Uno de los ítems seleccionados no pertenece a esta venta.');
+      if (d.cantidad_disponible <= 0) {
+        throw new HttpError(409, `"${d.nombre_producto_snapshot}" ya fue devuelto por completo.`);
+      }
+      if (rawCant > d.cantidad_disponible + 0.0005) {
+        throw new HttpError(400, `No puede devolver más de ${d.cantidad_disponible} de "${d.nombre_producto_snapshot}".`);
+      }
+      const cant = rawCant > d.cantidad_disponible ? d.cantidad_disponible : rawCant;
+      const esCompletoLinea = Math.abs(cant - d.cantidad_disponible) <= 0.0005;
+      const subtotalRestanteLinea = Math.max(0, d.subtotal - (d.subtotal_devuelto || 0));
+      const subLinea = esCompletoLinea
+        ? subtotalRestanteLinea
+        : Math.min(subtotalRestanteLinea, Math.round(cant * d.precio_unitario));
+      lineas.push({ d, cantidad: redondear3(cant), subtotal: subLinea });
+    }
+
+    const sumaLineas = lineas.reduce((s, l) => s + l.subtotal, 0);
+    const restanteTotalVenta = Math.max(0, venta.total - venta.total_devuelto);
+    const devolviendoTodoRestante = venta.detalles.every((d) => {
+      const l = lineas.find((x) => x.d.id === d.id);
+      return d.cantidad_disponible - (l ? l.cantidad : 0) <= 0.0005;
+    });
+
+    let totalDevuelto;
+    if (devolviendoTodoRestante) {
+      totalDevuelto = restanteTotalVenta;
+    } else if (venta.descuento > 0 && venta.subtotal > 0) {
+      const descProp = Math.round(sumaLineas * (venta.descuento / venta.subtotal));
+      totalDevuelto = Math.min(restanteTotalVenta, Math.max(0, sumaLineas - descProp));
+    } else {
+      totalDevuelto = Math.min(restanteTotalVenta, sumaLineas);
+    }
+
+    const devolucionId = stmts.insDevolucion.run(
+      ventaId,
+      turno ? turno.id : null,
+      usuario.id,
+      totalDevuelto,
+      metodo,
+      reintegrarStock ? 1 : 0,
+      motivo || null
+    ).lastInsertRowid;
+
+    for (const l of lineas) {
+      stmts.insDetalleDevolucion.run(
+        devolucionId,
+        l.d.id,
+        l.d.producto_id,
+        l.d.nombre_producto_snapshot,
+        l.cantidad,
+        l.d.precio_unitario,
+        l.d.costo_unitario,
+        l.subtotal
+      );
+      if (reintegrarStock && l.d.producto_id) {
+        moverStock(l.d.producto_id, 'devolucion_anulacion', l.cantidad, {
+          referenciaId: ventaId,
+          motivo: `Devolución ${venta.numero_ticket}${motivo ? ': ' + motivo : ''}`,
+          usuarioId: usuario.id,
+        });
+      }
+    }
+
+    if (metodo === 'fiado' && venta.cliente_fiado_id && totalDevuelto > 0) {
+      stmts.sumarSaldo.run(-totalDevuelto, venta.cliente_fiado_id);
+    }
+
+    return devolucionId;
+  });
+
+  const devolucionId = ejecutar();
+  const venta = obtenerVenta(ventaId);
+  const devolucion = venta.devoluciones.find((dv) => dv.id === Number(devolucionId)) || null;
+  return { devolucion, venta };
 }
 
 export function registrarAbono(clienteId, body, usuario) {

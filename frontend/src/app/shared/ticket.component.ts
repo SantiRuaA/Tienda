@@ -56,6 +56,9 @@ import { DetalleVenta } from '../core/models';
                   <span>{{ cantItem(d) }} x {{ d.precio_unitario | cop }}</span>
                   <b>{{ d.subtotal | cop }}</b>
                 </div>
+                @if ((d.cantidad_devuelta || 0) > 0) {
+                  <div style="font-size: 10px;">(Devuelto: {{ cantItem({ ...d, cantidad: d.cantidad_devuelta || 0 }) }})</div>
+                }
               </div>
             }
 
@@ -72,6 +75,14 @@ import { DetalleVenta } from '../core/models';
             <div style="display:flex; justify-content:space-between; font-size: 15px; font-weight: 900; margin-top: 2px;">
               <span>TOTAL</span><span>{{ t.venta.total | cop }}</span>
             </div>
+            @if ((t.venta.total_devuelto || 0) > 0) {
+              <div style="display:flex; justify-content:space-between; margin-top: 2px;">
+                <span>Devoluciones</span><span>-{{ t.venta.total_devuelto | cop }}</span>
+              </div>
+              <div style="display:flex; justify-content:space-between; font-weight: 900;">
+                <span>TOTAL NETO</span><span>{{ (t.venta.total_neto ?? (t.venta.total - (t.venta.total_devuelto || 0))) | cop }}</span>
+              </div>
+            }
 
             <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
 
@@ -106,15 +117,13 @@ import { DetalleVenta } from '../core/models';
               <div>Cierre: {{ t.resumen.turno.fecha_cierre | fechaCo }}</div>
             }
             <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
-            <div style="display:flex; justify-content:space-between;"><span>Ventas ({{ t.resumen.num_ventas }})</span><b>{{ t.resumen.total_vendido | cop }}</b></div>
             <div style="display:flex; justify-content:space-between;"><span>Base inicial</span><span>{{ t.resumen.totales.monto_base | cop }}</span></div>
-            <div style="display:flex; justify-content:space-between;"><span>Ventas efectivo</span><span>{{ t.resumen.totales.ventas_efectivo | cop }}</span></div>
-            <div style="display:flex; justify-content:space-between;"><span>Transferencias</span><span>{{ t.resumen.totales.total_transferencias | cop }}</span></div>
-            <div style="display:flex; justify-content:space-between;"><span>Tarjeta</span><span>{{ t.resumen.totales.total_tarjeta | cop }}</span></div>
-            <div style="display:flex; justify-content:space-between;"><span>Fiado</span><span>{{ t.resumen.totales.total_fiado | cop }}</span></div>
-            <div style="display:flex; justify-content:space-between;"><span>Abonos efectivo</span><span>{{ t.resumen.totales.total_abonos_efectivo | cop }}</span></div>
-            <div style="display:flex; justify-content:space-between;"><span>Abonos transf.</span><span>{{ t.resumen.totales.total_abonos_transferencia | cop }}</span></div>
+            <div style="display:flex; justify-content:space-between;"><span>Ventas efectivo</span><span>+{{ t.resumen.totales.ventas_efectivo | cop }}</span></div>
+            <div style="display:flex; justify-content:space-between;"><span>Abonos efectivo</span><span>+{{ t.resumen.totales.total_abonos_efectivo | cop }}</span></div>
             <div style="display:flex; justify-content:space-between;"><span>Egresos</span><span>-{{ t.resumen.totales.total_egresos | cop }}</span></div>
+            @if ((t.resumen.totales.total_devoluciones_efectivo || 0) > 0) {
+              <div style="display:flex; justify-content:space-between;"><span>Devoluciones efec.</span><span>-{{ t.resumen.totales.total_devoluciones_efectivo | cop }}</span></div>
+            }
             <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
             <div style="display:flex; justify-content:space-between; font-weight:900;">
               <span>Efectivo esperado</span><span>{{ t.resumen.totales.total_efectivo_esperado | cop }}</span>
@@ -127,6 +136,14 @@ import { DetalleVenta } from '../core/models';
                 <span>Diferencia</span><span>{{ t.resumen.turno.diferencia | cop }}</span>
               </div>
             }
+            <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
+            <div style="font-size:10px; text-align:center;">Otros medios (no efectivo)</div>
+            <div style="display:flex; justify-content:space-between;">
+              <span>Transferencia</span><span>{{ (t.resumen.totales.total_transferencias + t.resumen.totales.total_abonos_transferencia) | cop }}</span>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span>Fiado (pendiente)</span><span>{{ t.resumen.totales.total_fiado | cop }}</span>
+            </div>
           }
 
           @if (t.tipo === 'prueba') {

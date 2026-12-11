@@ -105,11 +105,18 @@ export function ticketVenta(venta, config, { abrirCajon = false } = {}) {
   for (const d of venta.detalles) {
     p.wrap(d.nombre_producto_snapshot);
     p.par(`  ${cantidadTexto(d, config.unidad_peso)} x ${pesos(d.precio_unitario)}`, pesos(d.subtotal));
+    if (d.cantidad_devuelta > 0) {
+      p.line(`  (Devuelto: ${cantidadTexto({ ...d, cantidad: d.cantidad_devuelta }, config.unidad_peso)})`);
+    }
   }
   p.sep();
   p.par('Subtotal', pesos(venta.subtotal));
   if (venta.descuento > 0) p.par('Descuento', `-${pesos(venta.descuento)}`);
   p.bold(true).size(true).par('TOTAL', pesos(venta.total), Math.floor(p.cols / 2)).size(false).bold(false);
+  if (venta.total_devuelto > 0) {
+    p.par('Devoluciones', `-${pesos(venta.total_devuelto)}`);
+    p.bold(true).par('TOTAL NETO', pesos(venta.total_neto ?? Math.max(0, venta.total - venta.total_devuelto))).bold(false);
+  }
   p.sep();
   for (const pg of venta.pagos || []) p.par(NOMBRES_METODO[pg.metodo] || pg.metodo, pesos(pg.monto));
   if (venta.metodo_pago === 'efectivo') {

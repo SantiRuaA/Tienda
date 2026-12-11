@@ -1,11 +1,18 @@
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ApiService, errorMsg, ToastService, TurnoService } from '../../core/services';
+import { ApiService, AuthService, errorMsg, ToastService, TurnoService } from '../../core/services';
 import { PrintService } from '../../core/print.service';
 import { ResumenTurno, Turno } from '../../core/models';
 import { CopPipe, FechaPipe, ICONO_METODO, NOMBRE_METODO } from '../../core/format';
 import { ModalComponent } from '../../shared/modal.component';
 import { TecladoComponent } from '../../shared/teclado.component';
+
+const MOTIVOS_BASE = [
+  'Error al digitar la base',
+  'Reconteo de efectivo inicial',
+  'Se agregó sencillo',
+  'Retiro de base',
+];
 
 @Component({
   selector: 'app-turno-page',
@@ -21,33 +28,49 @@ import { TecladoComponent } from '../../shared/teclado.component';
               <span class="text-sm text-slate-500">Desde {{ r.turno.fecha_apertura | fechaCo }}</span>
             </div>
             <h2 class="text-2xl font-black text-slate-900 mt-1">Responsable: {{ r.turno.usuario_nombre }}</h2>
+            @if (r.turno.observaciones) {
+              <div class="text-xs text-slate-500 mt-1 max-w-2xl">📝 {{ r.turno.observaciones }}</div>
+            }
           </div>
           <div class="flex gap-2 flex-wrap">
+            @if (auth.esAdmin()) {
+              <button type="button" class="btn btn-primary font-extrabold" (click)="abrirAjusteBase()">✏️ Ajustar base</button>
+            }
             <button type="button" class="btn btn-warn font-extrabold" (click)="abrirEgreso()">💸 Registrar egreso</button>
             <button type="button" class="btn btn-light" (click)="print.imprimirCierre(r)">🖨️ Imprimir parcial</button>
             <button type="button" class="btn btn-danger font-black" (click)="abrirCierre()">🔒 Cerrar turno / Arqueo</button>
           </div>
         </div>
 
-        <!-- KPIs del turno -->
+        <!-- KPIs del turno (solo efectivo en mano) -->
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div class="card p-4 bg-slate-900 text-white">
             <div class="text-xs font-bold uppercase text-slate-400">Efectivo esperado en caja</div>
             <div class="text-3xl font-black text-emerald-400 mt-1">{{ r.totales.total_efectivo_esperado | cop }}</div>
-            <div class="text-xs text-slate-400 mt-1">Base + Efec. ventas + Abonos efec. − Egresos</div>
+            <div class="text-xs text-slate-400 mt-1">
+              Base + Efec. + Abonos efec. − Egresos{{ (r.totales.total_devoluciones_efectivo || 0) > 0 ? ' − Dev. efec.' : '' }}
+            </div>
           </div>
           <div class="card p-4">
-            <div class="text-xs font-bold uppercase text-slate-500">Total vendido ({{ r.num_ventas }})</div>
+            <div class="text-xs font-bold uppercase text-slate-500">Vendido en efectivo ({{ r.num_ventas_efectivo ?? r.num_ventas }})</div>
             <div class="text-3xl font-black text-blue-800 mt-1">{{ r.total_vendido | cop }}</div>
-            <div class="text-xs text-slate-500 mt-1">Anuladas: {{ r.ventas_anuladas }}</div>
+            <div class="text-xs text-slate-500 mt-1">
+              Solo efectivo · Anuladas: {{ r.ventas_anuladas }}
+              @if ((r.totales.total_devoluciones_efectivo || 0) > 0) {
+                · Dev. efec: −{{ r.totales.total_devoluciones_efectivo | cop }}
+              }
+            </div>
           </div>
           <div class="card p-4">
-            <div class="text-xs font-bold uppercase text-slate-500">Abonos de fiados</div>
+            <div class="text-xs font-bold uppercase text-slate-500">Abonos en efectivo</div>
             <div class="text-3xl font-black text-emerald-700 mt-1">
-              {{ (r.totales.total_abonos_efectivo + r.totales.total_abonos_transferencia) | cop }}
+              {{ r.totales.total_abonos_efectivo | cop }}
             </div>
             <div class="text-xs text-slate-500 mt-1">
-              Efec: {{ r.totales.total_abonos_efectivo | cop }} · Transf: {{ r.totales.total_abonos_transferencia | cop }}
+              Fiados pagados en efectivo
+              @if (r.totales.total_abonos_transferencia > 0) {
+                · Transf: {{ r.totales.total_abonos_transferencia | cop }}
+              }
             </div>
           </div>
           <div class="card p-4">
@@ -59,26 +82,73 @@ import { TecladoComponent } from '../../shared/teclado.component';
 
         <!-- Detalle ventas por método + Lista de egresos -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <div class="card p-4">
-            <h3 class="font-extrabold text-lg mb-3">Resumen por método de pago</h3>
-            <div class="divide-y divide-slate-200">
-              <div class="py-2 flex justify-between font-semibold">
-                <span>🏦 Base inicial</span><span>{{ r.totales.monto_base | cop }}</span>
-              </div>
-              @for (m of metodosLista; track m) {
-                <div class="py-2 flex justify-between">
-                  <span>{{ iconoMetodo[m] }} Ventas {{ nombreMetodo[m] }}</span>
-                  <span class="font-bold">{{ r.ventas_por_metodo[m] | cop }}</span>
+          <div class="card p-4 flex flex-col gap-3">
+            <div>
+              <h3 class="font-extrabold text-lg mb-2">Resumen por método de pago</h3>
+              <div class="text-xs font-bold uppercase text-emerald-700 mb-1">Efectivo en caja (en tu mano)</div>
+              <div class="divide-y divide-slate-200">
+                <div class="py-2 flex justify-between items-center font-semibold">
+                  <span>🏦 Base inicial</span>
+                  <div class="flex items-center gap-2">
+                    <span>{{ r.totales.monto_base | cop }}</span>
+                    @if (auth.esAdmin()) {
+                      <button
+                        type="button"
+                        class="px-2 py-0.5 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold hover:bg-blue-200"
+                        (click)="abrirAjusteBase()"
+                        title="Ajustar efectivo base inicial (solo admin)"
+                      >
+                        ✏️ Editar
+                      </button>
+                    }
+                  </div>
                 </div>
-              }
-              <div class="py-2 flex justify-between text-emerald-700 font-semibold">
-                <span>📒 Abonos en efectivo</span><span>+{{ r.totales.total_abonos_efectivo | cop }}</span>
+                <div class="py-2 flex justify-between font-semibold">
+                  <span>💵 Efectivo (ventas)</span>
+                  <span class="font-bold text-slate-900">+{{ r.totales.ventas_efectivo | cop }}</span>
+                </div>
+                <div class="py-2 flex justify-between text-emerald-700 font-semibold">
+                  <span>📒 Abonos en efectivo</span>
+                  <span>+{{ r.totales.total_abonos_efectivo | cop }}</span>
+                </div>
+                <div class="py-2 flex justify-between text-red-600 font-semibold">
+                  <span>💸 Egresos de caja</span>
+                  <span>−{{ r.totales.total_egresos | cop }}</span>
+                </div>
+                @if ((r.totales.total_devoluciones_efectivo || 0) > 0) {
+                  <div class="py-2 flex justify-between text-red-600 font-semibold">
+                    <span>↩️ Devoluciones en efectivo</span>
+                    <span>−{{ r.totales.total_devoluciones_efectivo | cop }}</span>
+                  </div>
+                }
+                <div class="py-2.5 flex justify-between items-center font-black text-base text-emerald-800">
+                  <span>💰 Efectivo esperado en caja</span>
+                  <span class="text-lg">{{ r.totales.total_efectivo_esperado | cop }}</span>
+                </div>
               </div>
-              <div class="py-2 flex justify-between text-emerald-700 font-semibold">
-                <span>📲 Abonos por transferencia</span><span>+{{ r.totales.total_abonos_transferencia | cop }}</span>
-              </div>
-              <div class="py-2 flex justify-between text-red-600 font-semibold">
-                <span>💸 Egresos de caja</span><span>−{{ r.totales.total_egresos | cop }}</span>
+            </div>
+
+            <div class="rounded-xl bg-slate-100 border border-slate-200 p-3">
+              <div class="text-xs font-bold uppercase text-slate-500 mb-1.5">Otros medios (no suman al efectivo)</div>
+              <div class="divide-y divide-slate-200 text-sm">
+                <div class="py-1.5 flex justify-between items-center">
+                  <div>
+                    <span class="font-semibold">🏦 Transferencia</span>
+                    @if (r.totales.total_abonos_transferencia > 0) {
+                      <div class="text-xs text-slate-500">
+                        Ventas: {{ r.totales.total_transferencias | cop }} · Abonos: {{ r.totales.total_abonos_transferencia | cop }}
+                      </div>
+                    }
+                  </div>
+                  <span class="font-bold">{{ (r.totales.total_transferencias + r.totales.total_abonos_transferencia) | cop }}</span>
+                </div>
+                <div class="py-1.5 flex justify-between items-center">
+                  <div>
+                    <span class="font-semibold">📒 Fiado</span>
+                    <div class="text-xs text-slate-500">No suma hasta que se abone</div>
+                  </div>
+                  <span class="font-bold text-slate-600">{{ r.totales.total_fiado | cop }}</span>
+                </div>
               </div>
             </div>
           </div>
@@ -259,6 +329,90 @@ import { TecladoComponent } from '../../shared/teclado.component';
       </app-modal>
     }
 
+    <!-- MODAL: Ajustar efectivo base inicial (solo administrador) -->
+    @if (modalAjusteBase() && turno.actual(); as r) {
+      <app-modal titulo="✏️ Ajustar base inicial de caja" ancho="max-w-lg" (cerrar)="modalAjusteBase.set(false)">
+        <div class="flex flex-col gap-3">
+          <div class="grid grid-cols-2 gap-2">
+            <div class="rounded-xl bg-slate-100 p-3">
+              <div class="text-xs font-bold text-slate-500 uppercase">Base actual</div>
+              <div class="text-2xl font-black text-slate-900">{{ r.totales.monto_base | cop }}</div>
+            </div>
+            <div
+              class="rounded-xl p-3"
+              [class]="diferenciaBase() === 0 ? 'bg-slate-100 text-slate-600' : diferenciaBase() > 0 ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'"
+            >
+              <div class="text-xs font-bold uppercase">Diferencia</div>
+              <div class="text-2xl font-black">
+                {{ diferenciaBase() > 0 ? '+' : '' }}{{ diferenciaBase() | cop }}
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-bold uppercase text-blue-800">Efectivo esperado en caja quedará en</div>
+              <div class="text-xs text-slate-500">Actual: {{ r.totales.total_efectivo_esperado | cop }} (incluye movimientos del turno)</div>
+            </div>
+            <div class="text-2xl font-black text-blue-800 shrink-0">{{ nuevoEfectivoEsperado() | cop }}</div>
+          </div>
+
+          <div>
+            <div class="text-xs font-bold uppercase text-slate-500 mb-1">Nueva base inicial</div>
+            <div class="rounded-2xl bg-slate-900 text-emerald-400 px-4 py-3 text-right text-4xl font-black">
+              {{ nuevaBase() | cop }}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            @for (b of [0, 50000, 100000, 150000, 200000, 300000]; track b) {
+              <button type="button" class="btn btn-light min-h-10 text-sm px-2" (click)="nuevaBase.set(b)">
+                {{ b === 0 ? '$0' : (b | cop) }}
+              </button>
+            }
+          </div>
+
+          <app-teclado
+            [mostrarDobleCero]="true"
+            (digito)="nuevaBase.set(agregarDigitos(nuevaBase(), $event))"
+            (borrar)="nuevaBase.set(Math.floor(nuevaBase() / 10))"
+            (limpiar)="nuevaBase.set(0)"
+          />
+
+          <div>
+            <label class="label">Motivo del ajuste *</label>
+            <div class="flex flex-wrap gap-1.5 mb-2">
+              @for (m of motivosBase; track m) {
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-lg text-xs font-bold border transition"
+                  [class]="motivoBase === m ? 'bg-blue-700 text-white border-blue-700' : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'"
+                  (click)="motivoBase = m"
+                >
+                  {{ m }}
+                </button>
+              }
+            </div>
+            <input
+              type="text"
+              class="input min-h-11 text-base"
+              placeholder="Ej: Error al digitar la base inicial..."
+              [(ngModel)]="motivoBase"
+            />
+          </div>
+
+          <button
+            type="button"
+            class="btn btn-primary min-h-14 text-lg font-black w-full"
+            [disabled]="diferenciaBase() === 0 || !motivoBase.trim() || guardandoBase()"
+            (click)="confirmarAjusteBase()"
+          >
+            {{ guardandoBase() ? 'Guardando...' : '✓ Guardar nueva base (' + (nuevaBase() | cop) + ')' }}
+          </button>
+        </div>
+      </app-modal>
+    }
+
     <!-- MODAL: Resumen de turno recién cerrado -->
     @if (turnoCerrado(); as c) {
       <app-modal titulo="✅ Turno cerrado" ancho="max-w-md" (cerrar)="turnoCerrado.set(null)">
@@ -287,6 +441,7 @@ import { TecladoComponent } from '../../shared/teclado.component';
 export class TurnoPage implements OnInit {
   private api = inject(ApiService);
   private toast = inject(ToastService);
+  auth = inject(AuthService);
   turno = inject(TurnoService);
   print = inject(PrintService);
 
@@ -294,9 +449,15 @@ export class TurnoPage implements OnInit {
   metodosLista = ['efectivo', 'nequi', 'daviplata', 'transferencia', 'tarjeta', 'fiado'] as const;
   nombreMetodo = NOMBRE_METODO;
   iconoMetodo = ICONO_METODO;
+  motivosBase = MOTIVOS_BASE;
 
   historial = signal<Turno[]>([]);
   baseAbrir = signal(100000);
+
+  modalAjusteBase = signal(false);
+  nuevaBase = signal(0);
+  motivoBase = '';
+  guardandoBase = signal(false);
 
   modalEgreso = signal(false);
   egresoConcepto = '';
@@ -307,6 +468,18 @@ export class TurnoPage implements OnInit {
   efectivoContado = signal(0);
   obsCierre = '';
   turnoCerrado = signal<ResumenTurno | null>(null);
+
+  diferenciaBase = computed(() => {
+    const r = this.turno.actual();
+    if (!r) return 0;
+    return this.nuevaBase() - r.totales.monto_base;
+  });
+
+  nuevoEfectivoEsperado = computed(() => {
+    const r = this.turno.actual();
+    if (!r) return 0;
+    return r.totales.total_efectivo_esperado + this.diferenciaBase();
+  });
 
   diferenciaCierre = computed(() => {
     const r = this.turno.actual();
@@ -331,6 +504,32 @@ export class TurnoPage implements OnInit {
       this.cargar();
     } catch (e) {
       this.toast.error(errorMsg(e));
+    }
+  }
+
+  abrirAjusteBase() {
+    const r = this.turno.actual();
+    if (!r) return;
+    this.nuevaBase.set(r.totales.monto_base);
+    this.motivoBase = '';
+    this.modalAjusteBase.set(true);
+  }
+
+  async confirmarAjusteBase() {
+    this.guardandoBase.set(true);
+    try {
+      const r = await this.api.patch<ResumenTurno>('/turnos/actual/base', {
+        monto_base: this.nuevaBase(),
+        motivo: this.motivoBase,
+      });
+      this.turno.actual.set(r);
+      this.modalAjusteBase.set(false);
+      this.toast.ok('Base inicial del turno actualizada');
+      this.cargar();
+    } catch (e) {
+      this.toast.error(errorMsg(e));
+    } finally {
+      this.guardandoBase.set(false);
     }
   }
 
